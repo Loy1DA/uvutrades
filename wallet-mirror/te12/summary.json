@@ -1,0 +1,158 @@
+{
+ "ranAt": "2026-12-05T04:51:20.365Z",
+ "coingeckoCalls": 0,
+ "rpcCalls": 15,
+ "cg": [],
+ "rpc": [
+  {
+   "tx": "4HmXYTnD",
+   "http": 200,
+   "ms": 110,
+   "feeLamports": 505000,
+   "computeUnits": 135711,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": 2473101633
+  },
+  {
+   "tx": "4m1BfU7A",
+   "http": 200,
+   "ms": 23,
+   "feeLamports": 55000,
+   "computeUnits": 137737,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": -25105000
+  },
+  {
+   "tx": "RKQ5pYQR",
+   "http": 200,
+   "ms": 23,
+   "feeLamports": 5005000,
+   "computeUnits": 137727,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": -265005000
+  },
+  {
+   "tx": "4fyaRZ2e",
+   "http": 200,
+   "ms": 27,
+   "feeLamports": 5005000,
+   "computeUnits": 157426,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": -2016518840
+  },
+  {
+   "tx": "3Z2u5hah",
+   "http": 200,
+   "ms": 33,
+   "feeLamports": 505000,
+   "computeUnits": 53796,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": 2490074630
+  },
+  {
+   "tx": "F8EnJz1P",
+   "http": 200,
+   "ms": 20,
+   "feeLamports": 5005000,
+   "computeUnits": 57572,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": -40005000
+  },
+  {
+   "tx": "3gDEfee4",
+   "http": 200,
+   "ms": 20,
+   "feeLamports": 5005000,
+   "computeUnits": 57618,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": -40005000
+  },
+  {
+   "tx": "3wB9sF3o",
+   "http": 200,
+   "ms": 27,
+   "feeLamports": 5005000,
+   "computeUnits": 57579,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": -265005000
+  },
+  {
+   "tx": "4oYZyqpx",
+   "http": 200,
+   "ms": 20,
+   "feeLamports": 5005000,
+   "computeUnits": 76984,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": -3016518840
+  },
+  {
+   "tx": "59GWSGWv",
+   "http": 200,
+   "ms": 20,
+   "feeLamports": 505000,
+   "computeUnits": 116107,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": 2547593322
+  },
+  {
+   "tx": "4z5CNLgg",
+   "http": 200,
+   "ms": 20,
+   "feeLamports": 5005000,
+   "computeUnits": 117969,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": -265005000
+  },
+  {
+   "tx": "i556dJbL",
+   "http": 200,
+   "ms": 23,
+   "feeLamports": 5005000,
+   "computeUnits": 137408,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": -3016518840
+  },
+  {
+   "tx": "5dLKS95F",
+   "http": 200,
+   "ms": 316,
+   "feeLamports": 505000,
+   "computeUnits": 141601,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": 3765347266
+  },
+  {
+   "tx": "qrfjjmSK",
+   "http": 200,
+   "ms": 191,
+   "feeLamports": 5005000,
+   "computeUnits": 141649,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": -265005000
+  },
+  {
+   "tx": "2L4BUtXo",
+   "http": 200,
+   "ms": 250,
+   "feeLamports": 5005000,
+   "computeUnits": 161150,
+   "signatures": 1,
+   "feePayer": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+   "payerSolDeltaLamports": -2766518840
+  }
+ ]
+}
