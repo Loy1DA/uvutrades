@@ -1,0 +1,200 @@
+{
+ "w1": {
+  "rows": 600,
+  "span": [
+   "2026-12-04T17:00:27Z",
+   "2026-12-05T04:29:59Z"
+  ],
+  "kinds": {
+   "sell": 186,
+   "buy": 414
+  },
+  "dex": {
+   "pumpswap": 79,
+   "pump-fun": 318,
+   "orca": 116,
+   "meteora": 9,
+   "raydium-clmm": 19,
+   "raydium": 30,
+   "stonkfun": 17,
+   "letsbonk-fun": 12
+  },
+  "pools": 88,
+  "kindRuleViolations": 0,
+  "multiTx": 152,
+  "sizes": {
+   "2": 152
+  },
+  "anomalous": 0,
+  "normaliseError": null,
+  "counts": {
+   "rowsIn": 600,
+   "collapsedTx": 152,
+   "hopRows": 304,
+   "swaps": 448,
+   "buys": 321,
+   "sells": 127
+  },
+  "skipped": {
+   "duplicateRows": 0,
+   "anomalousRows": 0,
+   "cashLikeSwaps": 0,
+   "noCashlikeEndTx": 0,
+   "brokenChainTx": 0,
+   "capBoundaryTx": 0
+  },
+  "maxRelSingle": "0.00000000000000044015",
+  "singleOver1e9": 0,
+  "maxRelHop": "0.04219130764143140289"
+ },
+ "x1": {
+  "rows": 300,
+  "span": [
+   "2026-12-05T04:31:04Z",
+   "2026-12-05T04:33:40Z"
+  ],
+  "kinds": {
+   "sell": 181,
+   "buy": 119
+  },
+  "dex": {
+   "meteora": 77,
+   "raydium-clmm": 57,
+   "orca": 93,
+   "pancakeswap-v3-solana": 12,
+   "pumpswap": 16,
+   "meteora-damm-v2": 15,
+   "zerofi": 3,
+   "meteora-dlmm-pro": 5,
+   "raydium": 12,
+   "byreal": 4,
+   "pump-fun": 1,
+   "hadron": 5
+  },
+  "pools": 171,
+  "kindRuleViolations": 0,
+  "multiTx": 96,
+  "sizes": {
+   "2": 77,
+   "3": 13,
+   "4": 6
+  },
+  "anomalous": 0,
+  "normaliseError": null,
+  "counts": {
+   "rowsIn": 300,
+   "collapsedTx": 21,
+   "hopRows": 42,
+   "swaps": 76,
+   "buys": 20,
+   "sells": 56
+  },
+  "skipped": {
+   "duplicateRows": 0,
+   "anomalousRows": 0,
+   "cashLikeSwaps": 71,
+   "noCashlikeEndTx": 3,
+   "brokenChainTx": 29,
+   "capBoundaryTx": 0
+  },
+  "maxRelSingle": "0.00555634695781189944",
+  "singleOver1e9": 5,
+  "maxRelHop": "0.01151974783931962176"
+ },
+ "x2": {
+  "rows": 300,
+  "span": [
+   "2026-12-05T04:27:56Z",
+   "2026-12-05T04:33:42Z"
+  ],
+  "kinds": {
+   "sell": 130,
+   "buy": 170
+  },
+  "dex": {
+   "raydium-clmm": 34,
+   "meteora": 70,
+   "raydium": 51,
+   "orca": 144,
+   "pancakeswap-v3-solana": 1
+  },
+  "pools": 28,
+  "kindRuleViolations": 0,
+  "multiTx": 0,
+  "sizes": {},
+  "anomalous": 0,
+  "normaliseError": null,
+  "counts": {
+   "rowsIn": 300,
+   "collapsedTx": 0,
+   "hopRows": 0,
+   "swaps": 273,
+   "buys": 164,
+   "sells": 109
+  },
+  "skipped": {
+   "duplicateRows": 0,
+   "anomalousRows": 0,
+   "cashLikeSwaps": 27,
+   "noCashlikeEndTx": 0,
+   "brokenChainTx": 0,
+   "capBoundaryTx": 0
+  },
+  "maxRelSingle": "0.00270809292165631629",
+  "singleOver1e9": 75,
+  "maxRelHop": "0"
+ },
+ "x3": {
+  "rows": 300,
+  "span": [
+   "2026-12-04T17:42:41Z",
+   "2026-12-05T04:33:16Z"
+  ],
+  "kinds": {
+   "sell": 174,
+   "buy": 126
+  },
+  "dex": {
+   "meteora": 47,
+   "raydium-clmm": 92,
+   "orca": 88,
+   "raydium": 11,
+   "meteora-dlmm-pro": 43,
+   "pancakeswap-v3-solana": 15,
+   "pumpswap": 3,
+   "byreal": 1
+  },
+  "pools": 59,
+  "kindRuleViolations": 0,
+  "multiTx": 16,
+  "sizes": {
+   "2": 16
+  },
+  "anomalous": 0,
+  "normaliseError": null,
+  "counts": {
+   "rowsIn": 300,
+   "collapsedTx": 0,
+   "hopRows": 0,
+   "swaps": 26,
+   "buys": 5,
+   "sells": 21
+  },
+  "skipped": {
+   "duplicateRows": 0,
+   "anomalousRows": 0,
+   "cashLikeSwaps": 258,
+   "noCashlikeEndTx": 0,
+   "brokenChainTx": 0,
+   "capBoundaryTx": 0
+  },
+  "maxRelSingle": "0.00292634328239891174",
+  "singleOver1e9": 2,
+  "maxRelHop": "0"
+ },
+ "iso": {
+  "rows": 5,
+  "first": "2026-12-05T04:29:59Z",
+  "unixFirst": "2026-12-05T04:29:59Z"
+ }
+}
