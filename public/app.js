@@ -2274,6 +2274,7 @@ walletBtn.addEventListener('click', async () => {
   if (walletKey) {
     save();
     walletKey = null;
+    try { fetch('/api/mirror/logout', { method: 'POST' }).catch(() => {}); } catch { /* the Mirror is optional */ }
     try { localStorage.removeItem(WALLET_SESSION_KEY); } catch { /* storage unavailable */ }
     state = load();
     walletBtn.textContent = 'Connect Solana Wallet';
@@ -2351,6 +2352,223 @@ walletBtn.addEventListener('click', async () => {
       : `Connected: ${shortKey}, but signing failed: ` + (err.message || err);
   }
 });
+
+// ---------------- Wallet Mirror (real-wallet habit report) ----------------
+// The Mirror reads the connected wallet's last 7 days of real swaps
+// (server-side, from CoinGecko onchain data) and runs the same habit
+// checks as the paper desk. Proof is a signed message — read-only, no
+// transaction, nothing moves. The server holds the proof in a cookie
+// and builds the report; the report carries flags and patterns, never
+// a score.
+const mirrorRunBtn = document.getElementById('mirror-run-btn');
+const mirrorStatus = document.getElementById('mirror-status');
+const mirrorResults = document.getElementById('mirror-results');
+
+function mirrorB58Encode(bytes) {
+  let zeros = 0;
+  while (zeros < bytes.length && bytes[zeros] === 0) zeros++;
+  const digits = [0];
+  for (const byte of bytes) {
+    let carry = byte;
+    for (let i = 0; i < digits.length; i++) { const v = digits[i] * 256 + carry; digits[i] = v % 58; carry = Math.floor(v / 58); }
+    while (carry) { digits.push(carry % 58); carry = Math.floor(carry / 58); }
+  }
+  return '1'.repeat(zeros) + digits.reverse().map((d) => B58_ALPHABET[d]).join('');
+}
+
+function mirrorErrText(j) {
+  const code = j && j.error && j.error.code;
+  if (code === 'PLAN_UNAVAILABLE') return 'Wallet Mirror unavailable';
+  if (code === 'RATE_LIMITED') return 'Rate limited — give it a minute and run it again.';
+  if (code === 'UPSTREAM_ERROR') return 'The data source hiccuped — run it again.';
+  if (code === 'NOT_PROVEN' || code === 'PROOF_EXPIRED') return 'Proof expired — run again to re-sign.';
+  if (code === 'SIGNATURE_INVALID') return 'That signature did not verify — run it again.';
+  return 'Something went wrong — run it again.';
+}
+
+function mirrorEl(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function mirrorMoney(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function mirrorStat(label, value, cls) {
+  const s = mirrorEl('div', 'stat');
+  s.appendChild(mirrorEl('span', 'label', label));
+  const v = mirrorEl('strong', null, value);
+  if (cls) v.className = cls;
+  s.appendChild(v);
+  return s;
+}
+
+function renderMirror(j) {
+  mirrorResults.replaceChildren();
+  const m = (j && j.meta) || {};
+  const a = (j && j.analysis) || {};
+  const r = a.report || {};
+  const fees = a.feesLabel || 'before fees';
+
+  if (m.window) {
+    const from = new Date(m.window.from).toLocaleDateString('en-US');
+    const to = new Date(m.window.to).toLocaleDateString('en-US');
+    mirrorResults.appendChild(mirrorEl('p', 'muted small', `Window: ${from} → ${to} (last 7 days)`));
+  }
+
+  if (m.reason && m.reason.code === 'WALLET_EMPTY') {
+    mirrorResults.appendChild(mirrorEl('p', 'muted', 'No trades in this window — the Mirror found no swaps for this wallet in the last 7 days.'));
+    return;
+  }
+
+  if (m.state === 'PARTIAL' && m.reason) {
+    let note = 'This report is partial.';
+    if (m.reason.code === 'CAP_REACHED' && m.cap) note = `Your week was bigger than the Mirror's cap — this report covers your newest ${Number(m.cap.maxRows).toLocaleString('en-US')} rows only.`;
+    if (m.reason.code === 'PAGE_FAILED') note = 'Some of your swap history failed to load — this report is partial. Run it again to retry the missing pages.';
+    mirrorResults.appendChild(mirrorEl('p', 'pattern-line', note));
+  }
+
+  const stats = mirrorEl('div', 'report-stats');
+  stats.appendChild(mirrorStat('Swaps', String(m.swapCount != null ? m.swapCount : '—')));
+  if (m.counts) stats.appendChild(mirrorStat('Buys / sells', `${m.counts.buys} / ${m.counts.sells}`));
+  stats.appendChild(mirrorStat('Closed', String(r.closed != null ? r.closed : '—')));
+  stats.appendChild(mirrorStat('Wins', String(r.wins != null ? r.wins : '—')));
+  stats.appendChild(mirrorStat('Losses', String(r.losses != null ? r.losses : '—')));
+  const pnl = r.realized ? Number(r.realized.usd) : NaN;
+  stats.appendChild(mirrorStat(`Realized P&L (${fees})`, mirrorMoney(r.realized && r.realized.usd), Number.isFinite(pnl) ? (pnl > 0 ? 'pos' : pnl < 0 ? 'neg' : '') : ''));
+  stats.appendChild(mirrorStat('Payoff ratio', r.payoffRatio != null ? Number(r.payoffRatio).toFixed(2) : '—'));
+  stats.appendChild(mirrorStat('Clean streak', String(r.cleanStreak != null ? r.cleanStreak : '—')));
+  mirrorResults.appendChild(stats);
+
+  const patterns = r.patterns || {};
+  for (const key of ['disposition', 'tilt', 'martingale', 'pace']) {
+    let text = patterns[key];
+    if (!text) continue;
+    if (text.includes('{time}') && patterns.tiltCloseTs) {
+      text = text.replace('{time}', new Date(patterns.tiltCloseTs).toLocaleString('en-US'));
+    }
+    mirrorResults.appendChild(mirrorEl('p', 'pattern-line', text));
+  }
+
+  const types = (r.flagsByType || []).filter((f) => f.count > 0);
+  if (types.length) {
+    const head = mirrorEl('p', null, `Habit flags — ${r.flagsTotal} total`);
+    head.style.fontWeight = '600';
+    mirrorResults.appendChild(head);
+    for (const f of types) {
+      const box = mirrorEl('div', 'mirror-flag');
+      const h = mirrorEl('div', 'head');
+      h.appendChild(mirrorEl('strong', null, f.type));
+      h.appendChild(mirrorEl('span', 'flag', `×${f.count}`));
+      box.appendChild(h);
+      const receipts = f.receipts || [];
+      for (const rc of receipts.slice(0, 5)) {
+        if (rc.flag) box.appendChild(mirrorEl('p', null, String(rc.flag)));
+      }
+      if (receipts.length > 5) box.appendChild(mirrorEl('p', 'muted small', `…and ${receipts.length - 5} more like this.`));
+      mirrorResults.appendChild(box);
+    }
+  } else {
+    mirrorResults.appendChild(mirrorEl('p', 'muted', 'No habit flags fired on this window — clean trading.'));
+  }
+
+  const cc = a.costColumn;
+  if (cc && Array.isArray(cc.rows)) {
+    const rows = cc.rows.filter((row) => row.trades > 0);
+    if (rows.length || (cc.clean && cc.clean.trades > 0)) {
+      const title = mirrorEl('p', null, `What each habit cost you (${fees})`);
+      title.style.fontWeight = '600';
+      mirrorResults.appendChild(title);
+      const ul = mirrorEl('ul', 'mirror-cost');
+      const addRow = (row) => {
+        const li = mirrorEl('li');
+        li.appendChild(document.createTextNode(`${row.habit} — ${row.trades} trade${row.trades === 1 ? '' : 's'} · realized `));
+        const val = mirrorEl('span', Number(row.realizedPnlUsd) > 0 ? 'pos' : Number(row.realizedPnlUsd) < 0 ? 'neg' : '', mirrorMoney(row.realizedPnlUsd));
+        li.appendChild(val);
+        ul.appendChild(li);
+      };
+      rows.forEach(addRow);
+      if (cc.clean && cc.clean.trades > 0) addRow(cc.clean);
+      mirrorResults.appendChild(ul);
+    }
+  }
+
+  if (m.skipped && m.skipped.text) mirrorResults.appendChild(mirrorEl('p', 'muted small', m.skipped.text));
+  if (m.coverage && m.coverage.line) mirrorResults.appendChild(mirrorEl('p', 'muted small', `Checks: ${m.coverage.line}. The Mirror shows flags and patterns, not a score — and it can't judge plan fidelity, because wallet trades carry no typed plan.`));
+  if (m.cached) mirrorResults.appendChild(mirrorEl('p', 'muted small', `This report was generated ${m.cacheAgeSeconds != null ? m.cacheAgeSeconds : '?'}s ago and is cached briefly — a fresh read unlocks in ${m.refreshAvailableInSeconds != null ? m.refreshAvailableInSeconds : '?'}s.`));
+}
+
+async function mirrorRun() {
+  const provider = getSolanaProvider();
+  if (!provider) {
+    mirrorStatus.innerHTML = 'No Solana wallet detected in this browser. Install <a href="https://phantom.app" target="_blank" rel="noopener">Phantom</a> (or another Solana wallet), then try again.';
+    return;
+  }
+  mirrorRunBtn.disabled = true;
+  try {
+    let address = walletKey;
+    try {
+      const resp = await provider.connect();
+      const pk = (resp.publicKey || provider.publicKey).toString();
+      if (pk) address = pk;
+    } catch (err) {
+      if (!address) {
+        mirrorStatus.textContent = isUserRejection(err)
+          ? 'Connection declined — the Mirror needs your wallet connected to sign its proof.'
+          : 'Wallet connection failed: ' + (err.message || err);
+        return;
+      }
+    }
+    if (!address) {
+      mirrorStatus.textContent = 'Connect your wallet at the top of the page first, then run the Mirror.';
+      return;
+    }
+    if (typeof provider.signMessage !== 'function') {
+      mirrorStatus.textContent = 'This wallet does not support message signing, so the Mirror cannot prove ownership.';
+      return;
+    }
+    mirrorStatus.textContent = 'Asking the server for a challenge…';
+    let res = await fetch('/api/mirror/challenge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address }) });
+    let j = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(mirrorErrText(j));
+    mirrorStatus.textContent = 'Sign the Mirror proof in your wallet — read-only, no transaction.';
+    const { signature } = await provider.signMessage(new TextEncoder().encode(j.message), 'utf8');
+    res = await fetch('/api/mirror/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address, message: j.message, signature: mirrorB58Encode(signature) }) });
+    j = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(mirrorErrText(j));
+    mirrorStatus.textContent = 'Proven — reading your last 7 days of swaps…';
+    const poll = setInterval(async () => {
+      try {
+        const pr = await fetch('/api/mirror/progress');
+        if (!pr.ok) return;
+        const pj = await pr.json();
+        if (pj && pj.fetching) mirrorStatus.textContent = `Reading your swaps… ${pj.rows} rows so far.`;
+      } catch { /* progress is a nicety, never a blocker */ }
+    }, 2000);
+    try {
+      res = await fetch('/api/mirror/report');
+      j = await res.json().catch(() => null);
+    } finally {
+      clearInterval(poll);
+    }
+    if (!res.ok) throw new Error(mirrorErrText(j));
+    renderMirror(j);
+    mirrorStatus.textContent = 'Done — your Mirror report is below.';
+  } catch (err) {
+    mirrorStatus.textContent = isUserRejection(err)
+      ? 'Signature declined in the wallet — nothing was proven or read.'
+      : 'Mirror stopped: ' + (err.message || err);
+  } finally {
+    mirrorRunBtn.disabled = false;
+  }
+}
+
+if (mirrorRunBtn) mirrorRunBtn.addEventListener('click', mirrorRun);
 
 // ---------------- Solana network (live on-chain data) ----------------
 // Slot, epoch and throughput from the Solana RPC, proxied by our

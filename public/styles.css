@@ -99,3 +99,10 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 /* Exit plan boxes are locked (read-only) in the sell box */
 .modal-card input[readonly] { opacity: .7; cursor: not-allowed; border-style: dashed; }
+
+/* Wallet Mirror */
+.mirror-flag { border: 1px solid var(--line); border-radius: 8px; padding: .6rem .8rem; margin-top: .6rem; }
+.mirror-flag .head { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; align-items: center; }
+.mirror-flag p { margin: .3rem 0 0; color: var(--muted); font-size: .88rem; }
+.mirror-cost { margin: .3rem 0 .6rem; padding-left: 1.1rem; font-size: .92rem; }
+.mirror-cost li { margin: .15rem 0; }
