@@ -4,3 +4,8 @@ node_modules/
 .DS_Store
 # Runtime snapshots written by the What's Cooking endpoint (server.js)
 data/
+
+# Wallet Mirror raw live responses (re-creatable with scripts/mirror-live-measure.js)
+wallet-mirror/live/*-*.json
+wallet-mirror/te12/ohlcv-*.json
+wallet-mirror/te12/tx-*.json

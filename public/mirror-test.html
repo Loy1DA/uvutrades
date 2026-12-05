@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wallet Mirror — test page</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; margin: 24px; line-height: 1.45; color: #111; }
+  h1 { font-size: 20px; }
+  button { font-size: 16px; padding: 10px 16px; border-radius: 8px; border: 1px solid #888; background: #f4f4f4; }
+  button:disabled { opacity: .45; }
+  #status { margin: 14px 0; font-weight: 600; }
+  #summary { white-space: pre-wrap; background: #f7f7f7; border: 1px solid #ddd; border-radius: 8px; padding: 12px; font-size: 14px; }
+  #raw { white-space: pre-wrap; font-size: 11px; color: #444; margin-top: 16px; }
+  .note { color: #555; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>Wallet Mirror — test page</h1>
+<p class="note">Read-only test. Signing proves you own the wallet; it does not authorise any transaction and nothing is sent anywhere.</p>
+<p id="walletLine">Wallet: not connected</p>
+<button id="connectBtn">Connect Phantom</button>
+<button id="runBtn" disabled>Sign &amp; run my report</button>
+<p id="status"></p>
+<div id="summary" hidden></div>
+<pre id="raw"></pre>
+
+<script>
+'use strict';
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function b58encode(bytes) {
+  let zeros = 0; while (zeros < bytes.length && bytes[zeros] === 0) zeros++;
+  const digits = [0];
+  for (const byte of bytes) {
+    let carry = byte;
+    for (let i = 0; i < digits.length; i++) { const v = digits[i] * 256 + carry; digits[i] = v % 58; carry = (v / 58) | 0; }
+    while (carry) { digits.push(carry % 58); carry = (carry / 58) | 0; }
+  }
+  return '1'.repeat(zeros) + digits.reverse().map((d) => B58[d]).join('');
+}
+const $ = (id) => document.getElementById(id);
+const status = (t) => { $('status').textContent = t; };
+function provider() {
+  if (window.phantom && window.phantom.solana && window.phantom.solana.isPhantom) return window.phantom.solana;
+  if (window.solana && window.solana.isPhantom) return window.solana;
+  return null;
+}
+let address = null;
+
+window.addEventListener('load', () => {
+  if (!provider()) {
+    status('Phantom not found in this browser. Open this page inside the Phantom app browser, or in Safari and tap Connect there.');
+    const link = document.createElement('p');
+    const a = document.createElement('a');
+    a.href = 'https://phantom.app/ul/browse/' + encodeURIComponent(location.href) + '?ref=' + encodeURIComponent(location.origin);
+    a.textContent = 'Open this page in Phantom';
+    link.appendChild(a);
+    document.body.insertBefore(link, $('status'));
+  }
+});
+
+$('connectBtn').addEventListener('click', async () => {
+  const p = provider();
+  if (!p) { status('Phantom not found here — use the “Open this page in Phantom” link above.'); return; }
+  try {
+    const res = await p.connect();
+    address = (res.publicKey || p.publicKey).toString();
+    $('walletLine').textContent = 'Wallet: ' + address;
+    $('runBtn').disabled = false;
+    status('Connected. Now tap “Sign & run my report”.');
+  } catch (e) { status('Connect failed: ' + (e.message || e)); }
+});
+
+$('runBtn').addEventListener('click', async () => {
+  const p = provider();
+  if (!p || !address) return;
+  $('runBtn').disabled = true;
+  try {
+    status('Asking the server for a challenge…');
+    let r = await fetch('/api/mirror/challenge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address }) });
+    let j = await r.json();
+    if (!r.ok) throw new Error('challenge: ' + JSON.stringify(j));
+    status('Sign the message in Phantom…');
+    const signed = await p.signMessage(new TextEncoder().encode(j.message), 'utf8');
+    const signature = b58encode(signed.signature);
+    status('Verifying…');
+    r = await fetch('/api/mirror/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address, message: j.message, signature }) });
+    j = await r.json();
+    if (!r.ok) throw new Error('verify: ' + JSON.stringify(j));
+    status('Proven. Reading your last 7 days of swaps…');
+    const poll = setInterval(async () => {
+      try {
+        const pr = await fetch('/api/mirror/progress');
+        const pj = await pr.json();
+        if (pj && pj.fetching) status('Reading swaps… pages: ' + pj.pages + ', rows so far: ' + pj.rows);
+      } catch (_) {}
+    }, 2000);
+    r = await fetch('/api/mirror/report');
+    j = await r.json();
+    clearInterval(poll);
+    if (!r.ok) throw new Error('report: ' + JSON.stringify(j));
+    const m = j.meta || {}; const a = j.analysis || {};
+    const lines = [];
+    lines.push('State: ' + m.state + (m.reason ? ' — ' + m.reason.text : ''));
+    if (m.window) lines.push('Window: ' + m.window.from.slice(0, 10) + ' → ' + m.window.to.slice(0, 10));
+    lines.push('Swaps found: ' + m.swapCount + ' (buys ' + (m.counts ? m.counts.buys : '?') + ' / sells ' + (m.counts ? m.counts.sells : '?') + ')');
+    if (m.skipped && m.skipped.text) lines.push(m.skipped.text);
+    if (m.coverage && m.coverage.line) lines.push('Checks: ' + m.coverage.line);
+    if (a.report) lines.push('Report: ' + JSON.stringify(a.report).slice(0, 800));
+    $('summary').textContent = lines.join('\n');
+    $('summary').hidden = false;
+    $('raw').textContent = JSON.stringify(j, null, 1).slice(0, 6000);
+    status('Done — your Mirror report is below.');
+  } catch (e) {
+    status('Stopped: ' + (e.message || e));
+    $('runBtn').disabled = false;
+  }
+});
+</script>
+</body>
+</html>

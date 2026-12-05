@@ -434,8 +434,16 @@ function serveStatic(req, res, pathname) {
 }
 
 // ---------- server ----------
+// Wallet Mirror (read-only, proof-gated): all routes live under /api/mirror/
+// in ./mirror/routes.js. The key stays server-side; nothing else changes.
+const { createMirrorRoutes } = require('./mirror/routes');
+const mirrorRoutes = createMirrorRoutes();
+const MIRROR_PREFIX = require('./mirror/api').ROUTES.prefix;
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+
+  if (url.pathname.startsWith(MIRROR_PREFIX)) return mirrorRoutes.handle(req, res, url);
 
   if (url.pathname === '/api/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
