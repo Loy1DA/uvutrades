@@ -56,6 +56,19 @@ never direction: no buy calls, no predictions. See
 ![The Habit Report — score, flags, and plan fidelity](docs/habit-report.png)
 ![The trade box catching a revenge trade and a sizing-up before confirm](docs/trade-flags.png)
 
+## Wallet Mirror
+
+The same habit engine, pointed at a real wallet. Connect a Solana wallet
+and sign a read-only proof — no transaction, nothing moves — and the
+Mirror reads your last 7 days of actual swaps (CoinGecko onchain data,
+fetched server-side after the signed proof), normalises them into buys
+and sells, and runs the habit checks on them: flags with receipts, the
+four patterns, realized P&L and payoff ratio, and a "what each habit
+cost you" column — all before fees, and never as a score. Paper trades
+proved the engine; the Mirror runs it on the trades you really made. It
+sits at the bottom of the page, under its own heading, with a banner at
+the top of the page pointing down to it.
+
 ## Setup
 
 Requirements: Node.js 18+ (no dependencies to install).
