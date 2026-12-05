@@ -1,0 +1,162 @@
+{
+ "calls": [
+  {
+   "n": 1,
+   "name": "key-before",
+   "endpoint": "/key",
+   "query": "",
+   "at": "2026-12-05T04:33:51.618Z",
+   "status": 200,
+   "ms": 235
+  },
+  {
+   "n": 2,
+   "name": "w1-trades-7d-unix-p1",
+   "endpoint": "/onchain/networks/solana/wallets/4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9/trades",
+   "query": "from=1795840431&to=1796445231&per_page=300",
+   "at": "2026-12-05T04:33:51.854Z",
+   "status": 200,
+   "ms": 743
+  },
+  {
+   "n": 3,
+   "name": "key-after-trades",
+   "endpoint": "/key",
+   "query": "",
+   "at": "2026-12-05T04:33:52.599Z",
+   "status": 200,
+   "ms": 171
+  },
+  {
+   "n": 4,
+   "name": "w1-trades-7d-unix-p2",
+   "endpoint": "/onchain/networks/solana/wallets/4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9/trades",
+   "query": "from=1795840431&to=1796445231&per_page=300&cursor=eyJidCI6IjIwMjYtMTItMDRUMjE6MDE6MjIuMDAwMDAwMDAwWiIsImJuIjo0Nzc1MTcyMTIsInR4IjoiM0NFWVVTaDE2ZENGeE1OS2pTMzdkZFpVRTZaenZtZWpMODZLUEh4UWN6U3NxZW1RaEZQUHp0Rzh2SnJ3bUVIZkRNVFhqMmlMVnFvV1lScnJyNTVzOHhQUyIsImxpIjozMCwid2YiOjE3OTU4NDA0MzEsImZwIjoiZWQzN2IzNjg0NGM5MWM3ZjA4ZmZhMjI3ZDZjNzg4ZTJhMDdkNWMwODE2NzhjYzZmN2I2Y2E2MjRjZGI1Y2VlMSIsImlhdCI6MTc5NjQ0NTIzMiwicmYiOjE3OTU4NDA0MzEsInJ0IjoxNzk2NDQ1MjMxfQ",
+   "at": "2026-12-05T04:33:52.770Z",
+   "status": 200,
+   "ms": 553
+  },
+  {
+   "n": 5,
+   "name": "key-after-p2",
+   "endpoint": "/key",
+   "query": "",
+   "at": "2026-12-05T04:33:53.324Z",
+   "status": 200,
+   "ms": 193
+  },
+  {
+   "n": 6,
+   "name": "w1-pnl",
+   "endpoint": "/onchain/wallets/4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9/pnl",
+   "query": "networks=solana&per_page=20",
+   "at": "2026-12-05T04:33:53.517Z",
+   "status": 200,
+   "ms": 856
+  },
+  {
+   "n": 7,
+   "name": "key-after-pnl",
+   "endpoint": "/key",
+   "query": "",
+   "at": "2026-12-05T04:33:54.373Z",
+   "status": 200,
+   "ms": 115
+  },
+  {
+   "n": 8,
+   "name": "w1-trades-7d-iso",
+   "endpoint": "/onchain/networks/solana/wallets/4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9/trades",
+   "query": "from=2026-11-28T04:33&to=2026-12-05T04:33&per_page=5",
+   "at": "2026-12-05T04:33:54.488Z",
+   "status": 200,
+   "ms": 114
+  },
+  {
+   "n": 9,
+   "name": "w1-trades-31d-unix",
+   "endpoint": "/onchain/networks/solana/wallets/4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9/trades",
+   "query": "from=1793766831&to=1796445231&per_page=5",
+   "at": "2026-12-05T04:33:54.602Z",
+   "status": "error",
+   "error": "CoinGecko did not return wallet trades.: CoinGecko responded 400"
+  },
+  {
+   "n": 10,
+   "name": "pool-meteora-trades",
+   "endpoint": "/onchain/networks/solana/pools/B9kcGT9QgjjVwTbyurvhvNiEFi6aYxupXJBFbvdDRiL9/trades",
+   "query": "",
+   "at": "2026-12-05T04:33:54.692Z",
+   "status": 200,
+   "ms": 1297
+  },
+  {
+   "n": 11,
+   "name": "pool-raydium-clmm-trades",
+   "endpoint": "/onchain/networks/solana/pools/2ngTuP7xA581dqX9uJkGRqxmKuehY3k4SDfPebeoRG2J/trades",
+   "query": "",
+   "at": "2026-12-05T04:33:55.990Z",
+   "status": 200,
+   "ms": 568
+  },
+  {
+   "n": 12,
+   "name": "extra-wallet-1-trades",
+   "endpoint": "/onchain/networks/solana/wallets/6nRjkx3h1Tw1vxn93eTtgf9pL8P17Mu2sEiynNVHTC8n/trades",
+   "query": "per_page=300",
+   "at": "2026-12-05T04:33:56.560Z",
+   "status": 200,
+   "ms": 1388
+  },
+  {
+   "n": 13,
+   "name": "extra-wallet-2-trades",
+   "endpoint": "/onchain/networks/solana/wallets/5g1mPDQMYUc7ic4DwaSGHkvgdykbFZsjiswR8eKfdn8E/trades",
+   "query": "per_page=300",
+   "at": "2026-12-05T04:33:57.949Z",
+   "status": 200,
+   "ms": 1020
+  },
+  {
+   "n": 14,
+   "name": "extra-wallet-3-trades",
+   "endpoint": "/onchain/networks/solana/wallets/Aa3iUrJ9GCr8C7PP9oKcX9GmDBchNiyw6uYstuiEnjXk/trades",
+   "query": "per_page=300",
+   "at": "2026-12-05T04:33:58.970Z",
+   "status": 200,
+   "ms": 1001
+  },
+  {
+   "n": 15,
+   "name": "key-end",
+   "endpoint": "/key",
+   "query": "",
+   "at": "2026-12-05T04:33:59.972Z",
+   "status": 200,
+   "ms": 184
+  }
+ ],
+ "summary": {
+  "creditsUsedByCall": {
+   "trades300p1": -1,
+   "trades300p2_plus_key": 0,
+   "pnl20_plus_key": 5
+  },
+  "raw": {
+   "k0": 2671,
+   "k1": 2671,
+   "k2": 2671,
+   "k3": 2676,
+   "k4": 2682
+  },
+  "w1p1Rows": 300,
+  "w1p2Rows": 300,
+  "isoOk": true,
+  "over30Ok": false,
+  "wallets": [
+   "6nRjkx3h1Tw1vxn93eTtgf9pL8P17Mu2sEiynNVHTC8n",
+   "5g1mPDQMYUc7ic4DwaSGHkvgdykbFZsjiswR8eKfdn8E",
+   "Aa3iUrJ9GCr8C7PP9oKcX9GmDBchNiyw6uYstuiEnjXk"
+  ]
+ }
+}

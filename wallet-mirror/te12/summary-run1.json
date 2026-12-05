@@ -1,0 +1,129 @@
+{
+ "ranAt": "2026-12-05T04:50:51.656Z",
+ "coingeckoCalls": 2,
+ "rpcCalls": 15,
+ "cg": [
+  {
+   "name": "pump-fun",
+   "endpoint": "/onchain/networks/solana/pools/E6XovrimK7M8QXdgof1HKWRKBnk2fjQgZgtKhvCA7j23/ohlcv/hour",
+   "query": "aggregate=1&limit=168&currency=usd",
+   "status": 200,
+   "ms": 213,
+   "candles": 2,
+   "firstTs": "2026-12-05T00:00:00.000Z",
+   "lastTs": "2026-12-05T04:00:00.000Z",
+   "spanHours": 4,
+   "high": 0.000005355980577112557,
+   "low": 0.000002552433009052917,
+   "baseToken": "2rKCmrYLtuM5CyXG9NXwFJEq1rUFErG1GQd3aB1kpump",
+   "quoteToken": "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn"
+  },
+  {
+   "name": "meteora",
+   "endpoint": "/onchain/networks/solana/pools/B9kcGT9QgjjVwTbyurvhvNiEFi6aYxupXJBFbvdDRiL9/ohlcv/hour",
+   "query": "aggregate=1&limit=168&currency=usd",
+   "status": 200,
+   "ms": 220,
+   "candles": 168,
+   "firstTs": "2026-11-28T03:00:00.000Z",
+   "lastTs": "2026-12-05T04:00:00.000Z",
+   "spanHours": 169,
+   "high": 3.557614585977946,
+   "low": 2.664209849602105,
+   "baseToken": "3ZLekZYq2qkZiSpnSvabjit34tUkjSwD1JFuW9as9wBG",
+   "quoteToken": "So11111111111111111111111111111111111111112"
+  }
+ ],
+ "rpc": [
+  {
+   "tx": "4HmXYTnD",
+   "http": 200,
+   "ms": 59,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "4m1BfU7A",
+   "http": 200,
+   "ms": 85,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "RKQ5pYQR",
+   "http": 200,
+   "ms": 20,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "4fyaRZ2e",
+   "http": 200,
+   "ms": 21,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "3Z2u5hah",
+   "http": 200,
+   "ms": 23,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "F8EnJz1P",
+   "http": 200,
+   "ms": 25,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "3gDEfee4",
+   "http": 200,
+   "ms": 19,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "3wB9sF3o",
+   "http": 200,
+   "ms": 17,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "4oYZyqpx",
+   "http": 200,
+   "ms": 19,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "59GWSGWv",
+   "http": 200,
+   "ms": 18,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "4z5CNLgg",
+   "http": 429,
+   "ms": 17,
+   "error": "Too many requests for a specific RPC call"
+  },
+  {
+   "tx": "i556dJbL",
+   "http": 429,
+   "ms": 53,
+   "error": "Too many requests for a specific RPC call"
+  },
+  {
+   "tx": "5dLKS95F",
+   "http": 200,
+   "ms": 373,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "qrfjjmSK",
+   "http": 200,
+   "ms": 364,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  },
+  {
+   "tx": "2L4BUtXo",
+   "http": 200,
+   "ms": 271,
+   "error": "Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: \"maxSupportedTransactionVersion\": 1"
+  }
+ ]
+}
