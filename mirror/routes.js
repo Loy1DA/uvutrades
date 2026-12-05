@@ -1,0 +1,147 @@
+'use strict';
+/**
+ * Wallet Mirror HTTP routes (spec §11.3) for the existing zero-dependency
+ * server. Every data route is gated by the proof (P0): the address comes
+ * from the proof, never from the query or body. No CoinGecko call happens
+ * before a valid proof. Success is always 200; every non-2xx body is exactly
+ * {error:{code,reason}}.
+ *
+ *   POST /api/mirror/challenge {address}                 → {message, expiresAt}
+ *   POST /api/mirror/verify    {address, message, signature(base58)} → {address, expiresAt} + cookie
+ *   GET  /api/mirror/session                             → {proven, address?, expiresAt?}  (always 200)
+ *   POST /api/mirror/logout                              → {ok:true} + clearing cookie
+ *   GET  /api/mirror/report                              → {analysis, meta}   (proof)
+ *   GET  /api/mirror/progress                            → {fetching, pages, rows}   (proof)
+ */
+const { LOCKED } = require('./config');
+const { MirrorError } = require('./errors');
+const { createProofStore } = require('./proof');
+const { createMirrorService, CancelledError } = require('./service');
+const { createWalletClient } = require('./client');
+const { ROUTES, COOKIE, BODY } = require('./api');
+// §11.6. TOO_BUSY_CAP is not a wire code (the cap is meta.reason CAP_REACHED).
+const STATUS = {
+  NOT_PROVEN: 401, PROOF_EXPIRED: 401, INVALID_ADDRESS: 400, BAD_REQUEST: 400,
+  CHALLENGE_UNKNOWN: 401, CHALLENGE_EXPIRED: 401, NONCE_REPLAYED: 401, ADDRESS_MISMATCH: 401,
+  MESSAGE_ALTERED: 401, SIGNATURE_LENGTH: 400, SIGNATURE_INVALID: 401,
+  PLAN_UNAVAILABLE: 503, RATE_LIMITED: 429, UPSTREAM_ERROR: 502,
+};
+
+function readCookie(req, name) {
+  const raw = req.headers.cookie || '';
+  for (const part of raw.split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return null;
+}
+
+function readJson(req, limit = 4096) {
+  return new Promise((resolve, reject) => {
+    const ct = String(req.headers['content-type'] || '');
+    if (!ct.startsWith('application/json')) { reject(new MirrorError('BAD_REQUEST', 'JSON body required')); return; }
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new MirrorError('BAD_REQUEST', 'body too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch (_) { reject(new MirrorError('BAD_REQUEST', 'invalid JSON')); } });
+    req.on('error', () => reject(new MirrorError('BAD_REQUEST')));
+  });
+}
+
+function createMirrorRoutes({ client = createWalletClient(), now = () => Date.now(), domain = process.env.MIRROR_SITE_DOMAIN || '' } = {}) {
+  const service = createMirrorService({ client, now });
+  // Expiry: last-disconnect only. Wallet switch: always clear the old wallet's
+  // cache, abort its walk only when no other live proof remains (§11.17 V-2).
+  const proofs = createProofStore({
+    now,
+    onRevoke: (address, { last, clearCache } = {}) => {
+      if (clearCache || last) service.forget(address, { abort: Boolean(last) });
+    },
+  });
+
+  const send = (res, status, body, headers = {}) => {
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
+    res.end(JSON.stringify(body));
+  };
+  const fail = (res, err, headers = {}) => {
+    if (!(err instanceof MirrorError)) err = new MirrorError('UPSTREAM_ERROR', 'internal error');
+    send(res, STATUS[err.code] || 500, { [BODY.error]: err.toJSON() }, headers);
+  };
+  // §11.7: HttpOnly; SameSite=Strict; Path=/api/mirror; Max-Age; Secure on every HTTPS response,
+  // left off only for plain http on localhost / 127.0.0.1 (browsers will not store it there).
+  const cookie = (req, value, maxAge) => {
+    const https = req.headers['x-forwarded-proto'] === 'https' || Boolean(req.socket && req.socket.encrypted);
+    const host = String(req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+    const local = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    const secure = https || !local ? '; Secure' : '';
+    return `${COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/api/mirror; Max-Age=${maxAge}${secure}`;
+  };
+
+  /** P0 gate. Returns the proven address, or answers 401 itself and returns null. */
+  function gate(req, res) {
+    try {
+      return proofs.check(readCookie(req, COOKIE));
+    } catch (err) {
+      fail(res, err, err.code === 'PROOF_EXPIRED' ? { 'set-cookie': cookie(req, '', 0) } : {}); // dead cookie is cleared
+      return null;
+    }
+  }
+
+  async function handle(req, res, url) {
+    try {
+      const p = url.pathname;
+      const post = req.method === 'POST';
+      const get = req.method === 'GET';
+      if (p === ROUTES.challenge && post) {
+        const body = await readJson(req);
+        const siteDomain = domain || String(req.headers.host || 'localhost');
+        return send(res, 200, proofs.issueChallenge(body.address, siteDomain));
+      }
+      if (p === ROUTES.verify && post) {
+        const body = await readJson(req);
+        const r = proofs.verify({ address: body.address, message: body.message, signature: body.signature, previousToken: readCookie(req, COOKIE) });
+        return send(res, 200, { address: r.address, expiresAt: r.expiresAt }, { 'set-cookie': cookie(req, r.token, LOCKED.MIRROR_PROOF_TTL_SECONDS) });
+      }
+      if (p === ROUTES.session && get) { // never an error, never CoinGecko
+        const token = readCookie(req, COOKIE);
+        const s = proofs.session(token);
+        if (s) return send(res, 200, { proven: true, address: s.address, expiresAt: s.expiresAt });
+        return send(res, 200, { proven: false }, token ? { 'set-cookie': cookie(req, '', 0) } : {});
+      }
+      if (p === ROUTES.logout && post) { // idempotent; §11.17 V-2
+        const dropped = proofs.revoke(readCookie(req, COOKIE));
+        if (dropped) service.forget(dropped.address, { abort: dropped.last });
+        return send(res, 200, { ok: true }, { 'set-cookie': cookie(req, '', 0) });
+      }
+      if (p === ROUTES.progress && get) { // never CoinGecko
+        const address = gate(req, res);
+        if (!address) return undefined;
+        return send(res, 200, service.progress(address));
+      }
+      if (p === ROUTES.report && get) {
+        const address = gate(req, res); // address from the proof only
+        if (!address) return undefined;
+        // Cancel (§11.8): the client aborting this request leaves the walk; the last one out stops it.
+        const ctrl = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) ctrl.abort(); });
+        try {
+          const r = await service.get(address, { signal: ctrl.signal });
+          return send(res, 200, { [BODY.analysis]: r.analysis, [BODY.meta]: r.meta });
+        } catch (err) {
+          if (err instanceof CancelledError) {
+            // Client gone: nothing to send. Proof cleared mid-walk: the data is gone, so 401.
+            if (!res.writableEnded && !res.destroyed) return fail(res, new MirrorError('NOT_PROVEN'));
+            return undefined;
+          }
+          return fail(res, err);
+        }
+      }
+      return send(res, 404, { [BODY.error]: { code: 'BAD_REQUEST', reason: 'Unknown Wallet Mirror route.' } });
+    } catch (err) {
+      return fail(res, err);
+    }
+  }
+
+  return { handle, _proofs: proofs, _service: service };
+}
+
+module.exports = { createMirrorRoutes, COOKIE };
