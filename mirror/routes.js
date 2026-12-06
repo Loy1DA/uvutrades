@@ -18,6 +18,7 @@ const { MirrorError } = require('./errors');
 const { createProofStore } = require('./proof');
 const { createMirrorService, CancelledError } = require('./service');
 const { createWalletClient } = require('./client');
+const { createZillaClient, isTxSignature } = require('./zilla');
 const { ROUTES, COOKIE, BODY } = require('./api');
 // §11.6. TOO_BUSY_CAP is not a wire code (the cap is meta.reason CAP_REACHED).
 const STATUS = {
@@ -47,7 +48,7 @@ function readJson(req, limit = 4096) {
   });
 }
 
-function createMirrorRoutes({ client = createWalletClient(), now = () => Date.now(), domain = process.env.MIRROR_SITE_DOMAIN || '' } = {}) {
+function createMirrorRoutes({ client = createWalletClient(), zilla = createZillaClient(), now = () => Date.now(), domain = process.env.MIRROR_SITE_DOMAIN || '' } = {}) {
   const service = createMirrorService({ client, now });
   // Expiry: last-disconnect only. Wallet switch: always clear the old wallet's
   // cache, abort its walk only when no other live proof remains (§11.17 V-2).
@@ -116,6 +117,17 @@ function createMirrorRoutes({ client = createWalletClient(), now = () => Date.no
         const address = gate(req, res);
         if (!address) return undefined;
         return send(res, 200, service.progress(address));
+      }
+      if (p === ROUTES.txproof && get) { // display-only corroboration; never feeds the analysis
+        const address = gate(req, res);
+        if (!address) return undefined;
+        const sig = url.searchParams.get('signature');
+        if (!isTxSignature(sig)) return fail(res, new MirrorError('BAD_REQUEST', 'a transaction signature is required'));
+        try {
+          return send(res, 200, await zilla.getTransaction(sig));
+        } catch (err) {
+          return fail(res, err);
+        }
       }
       if (p === ROUTES.report && get) {
         const address = gate(req, res); // address from the proof only
