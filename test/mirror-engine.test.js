@@ -601,8 +601,8 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     && Object.keys(require('../mirror/errors').CODES).sort().join() === 'ADDRESS_MISMATCH,BAD_REQUEST,CHALLENGE_EXPIRED,CHALLENGE_UNKNOWN,INVALID_ADDRESS,MESSAGE_ALTERED,NONCE_REPLAYED,NOT_PROVEN,PLAN_UNAVAILABLE,PROOF_EXPIRED,RATE_LIMITED,SIGNATURE_INVALID,SIGNATURE_LENGTH,UPSTREAM_ERROR');
   {
     const api = require('../mirror/api');
-    check('api.js (§11.16 #1): routes = challenge, verify, session, logout, report, progress (no swaps); no capReason; skip keys per §11.4; META has range and error, not boundaryTx/empty',
-      Object.keys(api.ROUTES).sort().join() === 'challenge,logout,prefix,progress,report,session,verify' && !('capReason' in api.COPY) && Object.keys(api.SKIP).sort().join() === [...SKIP_KEYS].sort().join()
+    check('api.js (§11.16 #1 + proof receipts, Eric 2026-12-05): routes = challenge, verify, session, logout, report, progress, txproof (no swaps); no capReason; skip keys per §11.4; META has range and error, not boundaryTx/empty',
+      Object.keys(api.ROUTES).sort().join() === 'challenge,logout,prefix,progress,report,session,txproof,verify' && !('capReason' in api.COPY) && Object.keys(api.SKIP).sort().join() === [...SKIP_KEYS].sort().join()
       && 'range' in api.META && 'error' in api.META && !('boundaryTx' in api.META) && !('empty' in api.META) && api.COOKIE === 'mirror_proof');
   }
 
