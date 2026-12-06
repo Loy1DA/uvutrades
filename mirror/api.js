@@ -12,6 +12,7 @@ const ROUTES = Object.freeze({
   logout: '/api/mirror/logout',       // POST → {ok:true} + clearing cookie (idempotent)
   report: '/api/mirror/report',       // GET (proof) → {analysis, meta}
   progress: '/api/mirror/progress',   // GET (proof) → {fetching, pages, rows}
+  txproof: '/api/mirror/proof',       // GET (proof) ?signature= → trimmed on-chain record (display-only)
   prefix: '/api/mirror/',
 });
 

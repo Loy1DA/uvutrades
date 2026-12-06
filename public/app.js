@@ -2408,6 +2408,39 @@ function mirrorStat(label, value, cls) {
   return s;
 }
 
+function mirrorProofLine(sig) {
+  const wrap = mirrorEl('div', 'mirror-proof');
+  const btn = mirrorEl('button', 'mirror-proof-btn', 'Proof');
+  btn.type = 'button';
+  const out = mirrorEl('span', 'mirror-proof-out');
+  let loaded = false;
+  btn.addEventListener('click', async () => {
+    if (loaded) { out.style.display = out.style.display === 'none' ? '' : 'none'; return; }
+    btn.disabled = true;
+    out.textContent = ' loading…';
+    try {
+      const res = await fetch(`/api/mirror/proof?signature=${encodeURIComponent(sig)}`);
+      const j = await res.json();
+      if (!res.ok || !j || typeof j.slot !== 'number') throw new Error('no proof');
+      const when = j.blockTime ? new Date(j.blockTime * 1000).toLocaleString('en-US') : '—';
+      out.textContent = ` on-chain record: ${String(j.signature).slice(0, 8)}… · slot ${j.slot} · ${when} · ${j.status} · `;
+      const a = document.createElement('a');
+      a.href = `https://solscan.io/tx/${j.signature}`;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = 'full record';
+      out.appendChild(a);
+      loaded = true;
+    } catch {
+      out.textContent = ' proof unavailable';
+    }
+    btn.disabled = false;
+  });
+  wrap.appendChild(btn);
+  wrap.appendChild(out);
+  return wrap;
+}
+
 function renderMirror(j) {
   mirrorResults.replaceChildren();
   const m = (j && j.meta) || {};
@@ -2469,6 +2502,7 @@ function renderMirror(j) {
       const receipts = f.receipts || [];
       for (const rc of receipts.slice(0, 5)) {
         if (rc.flag) box.appendChild(mirrorEl('p', null, String(rc.flag)));
+        if (rc.swapId) box.appendChild(mirrorProofLine(rc.swapId));
       }
       if (receipts.length > 5) box.appendChild(mirrorEl('p', 'muted small', `…and ${receipts.length - 5} more like this.`));
       mirrorResults.appendChild(box);

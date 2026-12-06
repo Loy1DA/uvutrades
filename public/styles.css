@@ -108,3 +108,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .mirror-flag p { margin: .3rem 0 0; color: var(--muted); font-size: .88rem; }
 .mirror-cost { margin: .3rem 0 .6rem; padding-left: 1.1rem; font-size: .92rem; }
 .mirror-cost li { margin: .15rem 0; }
+.mirror-proof { margin-top: .25rem; font-size: .85rem; color: var(--muted); }
+.mirror-proof-btn { font-size: .8rem; padding: .12rem .55rem; border: 1px solid var(--line); border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+.mirror-proof-btn:disabled { opacity: .5; cursor: wait; }
+.mirror-proof-out a { color: var(--accent); }
