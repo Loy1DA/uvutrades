@@ -67,7 +67,11 @@ four patterns, realized P&L and payoff ratio, and a "what each habit
 cost you" column — all before fees, and never as a score. Paper trades
 proved the engine; the Mirror runs it on the trades you really made. It
 sits at the bottom of the page, under its own heading, with a banner at
-the top of the page pointing down to it.
+the top of the page pointing down to it. Every flag receipt also carries
+a Proof button: it fetches that trade's actual on-chain record — status,
+slot and block time, via Zilla on the Clawd Compute portal — so anyone
+can check a flag against the chain itself instead of taking the engine's
+word for it. Proof is display-only and never affects the analysis.
 
 ## Setup
 
