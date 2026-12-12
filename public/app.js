@@ -553,6 +553,16 @@ async function loadMarkets() {
       ? `${payload.source} · updated ${new Date(payload.fetchedAt).toLocaleTimeString()}` +
         (payload.cached ? ' · cached (rate-limit friendly)' : '')
       : 'No tokens returned for this view right now — try Refresh prices or the other filter.';
+    // Attribution follows the feed actually serving: CoinGecko is the
+    // primary and is credited as such; when the free-feed fallback is
+    // serving, the line names DexScreener/DeFiLlama instead — never
+    // credit a source for data it didn't provide.
+    const attr = document.getElementById('markets-attribution');
+    if (attr) {
+      attr.innerHTML = payload.fallback
+        ? 'Market data by <a href="https://dexscreener.com" target="_blank" rel="noopener">DexScreener</a> — CoinGecko was unreachable, so this is the desk\'s tracked Solana token set, priced live; 7-day ranges at daily resolution by DeFiLlama. Scores and flags are UvU\'s own computations.'
+        : 'Market data provided by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a>. Liquidity by DexScreener. Scores and flags are UvU\'s own computations.';
+    }
   } catch {
     // A failed load keeps the last good list AND the price book —
     // erasing them made held positions unsellable and fake-flat
@@ -680,9 +690,13 @@ async function loadCooking() {
     renderCooking(payload);
     src.textContent = payload.quiet
       ? 'Nothing new is trending right now.'
-      : `${payload.source || 'CoinGecko trending'} · updated ${new Date(payload.fetchedAt).toLocaleTimeString()}` +
-        (payload.stale ? ' · showing the last good reading' : '') +
-        (payload.cached ? ' · cached' : '');
+      : payload.stale
+        // Trending has no fallback feed — a stale board is labelled
+        // STALE with the time of the last good reading, never passed
+        // off as current.
+        ? `${payload.source || 'CoinGecko trending'} · STALE — showing the last good reading from ${new Date(payload.fetchedAt).toLocaleTimeString()}`
+        : `${payload.source || 'CoinGecko trending'} · updated ${new Date(payload.fetchedAt).toLocaleTimeString()}` +
+          (payload.cached ? ' · cached' : '');
   } catch {
     src.textContent = 'The kitchen could not be reached — try again in a bit.';
     // A failed or timed-out refresh keeps the list already on screen;
@@ -786,13 +800,13 @@ function renderScreener() {
   renderSearchCount(visible.length);
   if (!markets.length) {
     body.innerHTML = marketsError
-      ? '<tr><td colspan="8" class="muted">Market data failed to load. Check your connection and hit <strong>Refresh prices</strong> above.</td></tr>'
-      : '<tr><td colspan="8" class="muted">No tokens returned for this filter right now. Try the other view or Refresh prices.</td></tr>';
+      ? '<tr><td colspan="9" class="muted">Market data failed to load. Check your connection and hit <strong>Refresh prices</strong> above.</td></tr>'
+      : '<tr><td colspan="9" class="muted">No tokens returned for this filter right now. Try the other view or Refresh prices.</td></tr>';
     renderScreenerMore(0);
     return;
   }
   if (!visible.length) {
-    body.innerHTML = '<tr><td colspan="8" class="muted">No tokens match your search. Clear the search to see the full list.</td></tr>';
+    body.innerHTML = '<tr><td colspan="9" class="muted">No tokens match your search. Clear the search to see the full list.</td></tr>';
     renderScreenerMore(0);
     return;
   }
@@ -805,6 +819,7 @@ function renderScreener() {
       <td class="${(c.price_change_percentage_24h ?? 0) >= 0 ? 'pos' : 'neg'}">${fmtPct(c.price_change_percentage_24h)}</td>
       <td>${fmtBig(c.total_volume)}</td>
       <td>${fmtBig(c.market_cap)}</td>
+      <td>${fmtBig(c.liquidity_usd)}</td>
       <td>${sparklineSvg(c)}</td>
       <td>${isStablecoin(c)
         ? '<span class="muted small">Stablecoin — pegged to $1, nothing to trade</span>'
@@ -3283,7 +3298,8 @@ function renderMirror(j) {
   if (m.window) {
     const from = new Date(m.window.from).toLocaleDateString('en-US');
     const to = new Date(m.window.to).toLocaleDateString('en-US');
-    mirrorResults.appendChild(mirrorEl('p', 'muted small', `Window: ${from} → ${to} — last 90 days · ${m.swapCount != null ? m.swapCount : '—'} swaps`));
+    mirrorResults.appendChild(mirrorEl('p', 'muted small', `Window: ${from} → ${to} — last 90 days · ${m.swapCount != null ? m.swapCount : '—'} swaps` +
+      (m.source && m.source !== 'CoinGecko' ? ` · swap history via ${m.source} (CoinGecko unavailable)` : '')));
   }
 
   if (m.reason && m.reason.code === 'WALLET_EMPTY') {
@@ -3515,7 +3531,7 @@ async function loadSolana() {
     if (!el) return;
     el.textContent = `Solana mainnet · Slot ${Number(d.slot).toLocaleString('en-US')} · Epoch ${d.epoch}` +
       (d.tps != null ? ` · ~${Math.round(d.tps).toLocaleString('en-US')} TPS` : '') +
-      ' — live from the Solana RPC';
+      (d.source && /Helius/.test(d.source) ? ' — live from the Solana RPC (via Helius)' : ' — live from the Solana RPC');
     el.classList.remove('hidden');
   } catch { /* chain data is a bonus; silence on failure */ }
 }

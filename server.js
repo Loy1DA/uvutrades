@@ -10,6 +10,14 @@
  *   quiet state when the API is unreachable).
  * - If the CoinGecko API is unreachable or rate-limited, /api/markets
  *   returns clearly-marked STUB data (stubbed: true) so the app still runs.
+ * - Free-feed failover layer (./feeds.js, docs/data-providers.md):
+ *   CoinGecko stays PRIMARY everywhere (hackathon rule: CoinGecko data
+ *   must be a core part of the product; other APIs are welcome). On a
+ *   CoinGecko failure the desk falls back to DexScreener/Jupiter prices
+ *   with DeFiLlama daily ranges, the Mirror can fall back to Helius
+ *   (only when HELIUS_API_KEY is set), and DexScreener pair liquidity
+ *   rides CoinGecko rows as a supplement. Trending has NO fallback —
+ *   the last good board is served, labelled stale.
  *
  * Run:  node server.js        (or: npm start)
  */
@@ -35,6 +43,15 @@ const API_PLAN = (process.env.COINGECKO_API_PLAN || 'demo').toLowerCase();
 const CG_BASE = API_PLAN === 'pro'
   ? 'https://pro-api.coingecko.com/api/v3'
   : 'https://api.coingecko.com/api/v3';
+
+// Free-feed failover layer (see ./feeds.js). Helius activates only when
+// its key is present in the environment — never committed, never sent
+// to the browser. UVU_FEED_FORCE is a LOCAL TEST HOOK ONLY (comma list:
+// markets, search, solana, mirror) that simulates a primary outage so
+// each failover path can be exercised by hand; unset in production.
+const feeds = require('./feeds');
+const HELIUS_API_KEY = process.env.HELIUS_API_KEY || '';
+const FORCE = new Set((process.env.UVU_FEED_FORCE || '').split(',').map((s) => s.trim()).filter(Boolean));
 
 // ---------- stub data (used ONLY when the live API fails) ----------
 const STUB_MARKETS = [
@@ -73,20 +90,28 @@ async function fetchMarketsPage({ category, page, pageSize, ids }) {
   return data;
 }
 
-async function fetchMarkets({ category, perPage, ids }) {
+// DexScreener pair liquidity rides CoinGecko rows as a supplement
+// (feeds.attachLiquidity). It is best-effort: any failure leaves the
+// rows exactly as CoinGecko sent them.
+async function withLiquidity(payload) {
+  try { await feeds.attachLiquidity(payload.markets); } catch { /* supplement only */ }
+  return payload;
+}
+
+async function fetchMarketsPrimary({ category, perPage, ids }) {
   // By-id lookups (held coins missing from the list on screen, search
   // picks) bypass the list cache and ask CoinGecko for exactly those
   // coins, so a position can be priced — and sold — even when the
   // screener isn't showing it.
   if (ids && ids.length) {
     const rows = await fetchMarketsPage({ ids: ids.join(','), page: 1, pageSize: Math.max(ids.length, 1) });
-    return {
+    return withLiquidity({
       stubbed: false,
       source: API_KEY ? `CoinGecko API (${API_PLAN} key)` : 'CoinGecko API (keyless public)',
       fetchedAt: new Date().toISOString(),
       markets: rows,
       benchmarkBtcChange24h: await btcBenchmark(rows),
-    };
+    });
   }
   const cacheKey = `${category}|${perPage}`;
   if (cache.payload && cache.key === cacheKey && Date.now() - cache.at < CACHE_MS) {
@@ -131,8 +156,52 @@ async function fetchMarkets({ category, perPage, ids }) {
     // view — including the Solana-ecosystem list, which has no BTC.
     benchmarkBtcChange24h: await btcBenchmark(merged),
   };
+  await withLiquidity(payload);
   cache = { at: Date.now(), key: cacheKey, payload };
   return payload;
+}
+
+// Fallback payload (DexScreener/Jupiter prices, DeFiLlama daily ranges),
+// cached on the same 60 s rhythm as the primary so an outage does not
+// hammer the free feeds either. The fallback universe is the desk's
+// tracked Solana token set — NOT CoinGecko's top-100 — and the payload
+// says so (fallback: true + source) so the UI labels it honestly.
+let fbCache = { at: 0, key: '', payload: null };
+async function fetchMarketsFallback({ category, perPage, ids }) {
+  const key = `${category}|${perPage}|${(ids || []).join(',')}`;
+  if (fbCache.payload && fbCache.key === key && Date.now() - fbCache.at < CACHE_MS) {
+    return { ...fbCache.payload, cached: true };
+  }
+  const rows = await feeds.buildFallbackMarkets({ ids: ids && ids.length ? ids : null });
+  const payload = {
+    stubbed: false,
+    fallback: true,
+    source: 'DexScreener + DeFiLlama (CoinGecko unreachable)',
+    fetchedAt: new Date().toISOString(),
+    markets: ids && ids.length ? rows : rows.slice(0, perPage),
+    benchmarkBtcChange24h: await feeds.llamaBtcBenchmark(),
+  };
+  fbCache = { at: Date.now(), key, payload };
+  return payload;
+}
+
+// CoinGecko primary (one retry), then the free-feed fallback, then —
+// only when every source failed — the throw the route turns into the
+// existing clearly-marked stub state.
+async function fetchMarkets(args) {
+  let primaryErr = new Error('CoinGecko forced off (UVU_FEED_FORCE test hook)');
+  if (!FORCE.has('markets')) {
+    try { return await fetchMarketsPrimary(args); } catch (e1) {
+      try { return await fetchMarketsPrimary(args); } catch (e2) { primaryErr = e2; }
+    }
+  }
+  try {
+    const fb = await fetchMarketsFallback(args);
+    console.warn(`[api] CoinGecko markets failed (${primaryErr.message}); serving free-feed fallback`);
+    return fb;
+  } catch (_fbErr) {
+    throw primaryErr;
+  }
 }
 
 // Bitcoin's 24h change, tracked across fetches: learned free whenever
@@ -162,8 +231,19 @@ async function btcBenchmark(merged) {
 }
 
 // ---------- CoinGecko search (the long tail past the top 100) ----------
+// Fallback: the tracked token set matched locally (feeds.searchFallback)
+// — narrower than CoinGecko's index, and the payload's fallback flag
+// makes the UI's source line say so.
 let searchCache = { at: 0, key: '', payload: null };
 async function fetchSearch(q) {
+  if (!FORCE.has('search')) {
+    try { return await fetchSearchPrimary(q); } catch (err) {
+      console.warn(`[api] CoinGecko search failed (${err.message}); serving tracked-set fallback`);
+    }
+  }
+  return { results: feeds.searchFallback(q), fallback: true };
+}
+async function fetchSearchPrimary(q) {
   if (searchCache.payload && searchCache.key === q && Date.now() - searchCache.at < CACHE_MS) {
     return { ...searchCache.payload, cached: true };
   }
@@ -181,33 +261,21 @@ async function fetchSearch(q) {
 }
 
 // ---------- Solana network: live on-chain data ----------
+// Primary: the public mainnet RPC (unchanged). Fallback: the same
+// JSON-RPC via Helius, only when HELIUS_API_KEY is set. The payload
+// names the endpoint that answered (source) and the strip labels it.
 let solanaCache = { at: 0, payload: null };
-const SOLANA_RPC = 'https://api.mainnet-beta.solana.com';
-async function rpcCall(method, params) {
-  const res = await fetch(SOLANA_RPC, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-  });
-  if (!res.ok) throw new Error(`Solana RPC responded ${res.status}`);
-  const j = await res.json();
-  if (j.error) throw new Error(j.error.message || 'Solana RPC error');
-  return j.result;
-}
+const SOLANA_ENDPOINTS = [
+  { url: 'https://api.mainnet-beta.solana.com', label: 'Solana RPC (public mainnet)' },
+  ...(HELIUS_API_KEY ? [{ url: `https://mainnet.helius-rpc.com/?api-key=${HELIUS_API_KEY}`, label: 'Solana RPC (Helius)' }] : []),
+];
 async function fetchSolana() {
   if (solanaCache.payload && Date.now() - solanaCache.at < 30_000) {
     return { ...solanaCache.payload, cached: true };
   }
-  const [slot, epochInfo, perf] = await Promise.all([
-    rpcCall('getSlot'),
-    rpcCall('getEpochInfo'),
-    rpcCall('getRecentPerformanceSamples', [1]).catch(() => null),
-  ]);
-  let tps = null;
-  if (Array.isArray(perf) && perf[0] && perf[0].samplePeriodSecs > 0) {
-    tps = perf[0].numTransactions / perf[0].samplePeriodSecs;
-  }
-  const payload = { slot, epoch: epochInfo && epochInfo.epoch, tps, fetchedAt: new Date().toISOString() };
+  const endpoints = FORCE.has('solana') ? SOLANA_ENDPOINTS.slice(1) : SOLANA_ENDPOINTS;
+  const s = await feeds.fetchSolanaStatus(endpoints);
+  const payload = { slot: s.slot, epoch: s.epoch, tps: s.tps, source: s.source, fetchedAt: new Date().toISOString() };
   solanaCache = { at: Date.now(), payload };
   return payload;
 }
@@ -438,7 +506,18 @@ function serveStatic(req, res, pathname) {
 // Wallet Mirror (read-only, proof-gated): all routes live under /api/mirror/
 // in ./mirror/routes.js. The key stays server-side; nothing else changes.
 const { createMirrorRoutes } = require('./mirror/routes');
-const mirrorRoutes = createMirrorRoutes();
+const { createWalletClient } = require('./mirror/client');
+const { createHeliusClient } = require('./mirror/heliusClient');
+// Helius fallback is ACTIVE ONLY with a key in the environment. Without
+// one, the Mirror is CoinGecko-only, exactly as before this layer.
+const heliusClient = HELIUS_API_KEY ? createHeliusClient({ apiKey: HELIUS_API_KEY }) : null;
+const mirrorRoutes = createMirrorRoutes({
+  // Test hook: UVU_FEED_FORCE=mirror hands the Mirror a keyless primary
+  // (PLAN_UNAVAILABLE → the walk reads nothing) so the Helius fallback
+  // can be exercised locally. Never set in production.
+  ...(FORCE.has('mirror') ? { client: createWalletClient({ apiKey: '', plan: 'pro' }) } : {}),
+  heliusClient,
+});
 const MIRROR_PREFIX = require('./mirror/api').ROUTES.prefix;
 
 const server = http.createServer(async (req, res) => {
@@ -448,7 +527,11 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/api/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true, apiKeyConfigured: Boolean(API_KEY), plan: API_PLAN }));
+    return res.end(JSON.stringify({
+      ok: true, apiKeyConfigured: Boolean(API_KEY), plan: API_PLAN,
+      heliusConfigured: Boolean(HELIUS_API_KEY),
+      feedForce: [...FORCE],
+    }));
   }
 
   if (url.pathname === '/api/solana') {
@@ -534,6 +617,8 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log(`Long Tail entry listening on port ${PORT}`);
   console.log(`CoinGecko: ${API_KEY ? `${API_PLAN} key configured` : 'keyless public access (rate-limited)'}`);
+  console.log(`Helius fallback: ${HELIUS_API_KEY ? 'configured (Mirror + Solana RPC)' : 'inactive (no HELIUS_API_KEY)'}`);
+  if (FORCE.size) console.log(`UVU_FEED_FORCE active (test hook): ${[...FORCE].join(', ')}`);
 });
 
 // Clean shutdown on hosted platforms (they send SIGTERM on redeploy/scale-down).

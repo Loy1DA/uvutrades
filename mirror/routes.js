@@ -48,8 +48,8 @@ function readJson(req, limit = 4096) {
   });
 }
 
-function createMirrorRoutes({ client = createWalletClient(), zilla = createZillaClient(), now = () => Date.now(), domain = process.env.MIRROR_SITE_DOMAIN || '' } = {}) {
-  const service = createMirrorService({ client, now });
+function createMirrorRoutes({ client = createWalletClient(), heliusClient = null, zilla = createZillaClient(), now = () => Date.now(), domain = process.env.MIRROR_SITE_DOMAIN || '' } = {}) {
+  const service = createMirrorService({ client, fallbackClient: heliusClient, now });
   // Expiry: last-disconnect only. Wallet switch: always clear the old wallet's
   // cache, abort its walk only when no other live proof remains (§11.17 V-2).
   const proofs = createProofStore({
