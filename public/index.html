@@ -190,7 +190,6 @@
         </div>
       </div>
       <p id="data-source" class="source-line">Loading market data…</p>
-      <p id="market-mood" class="source-line"></p>
       <p id="search-count" class="muted small"></p>
       <div id="search-results" class="search-results hidden"></div>
       <div class="table-wrap">
@@ -258,6 +257,33 @@
       </div>
       <p class="attribution">Trending data provided by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a>. Descriptions only — a trending search is attention, not a recommendation.</p>
     </details>
+  </section>
+
+  <!-- Market Mood (Fear & Greed) -->
+  <section class="feature mood-section" id="mood">
+    <p class="kicker">Market Mood</p>
+    <h2 class="section-title">The market's mood, <span class="grad">measured.</span></h2>
+    <p class="source-line mood-intro">Sentiment is the weather your worst habits happen in. Extreme fear is where panic sells are born; extreme greed is where traders chase green and buy the top. This index runs 0 to 100 — checked daily, so you know whether today the voice in your head is yours, or the market's.</p>
+    <div class="mood-panel">
+      <div class="mood-readout">
+        <span id="mood-value" class="mood-value">—</span>
+        <span id="mood-label" class="mood-label">Reading the room…</span>
+      </div>
+      <div class="mood-meter">
+        <div class="mood-bar">
+          <div class="mood-zone mood-zone-ef"></div>
+          <div class="mood-zone mood-zone-f"></div>
+          <div class="mood-zone mood-zone-n"></div>
+          <div class="mood-zone mood-zone-g"></div>
+          <div class="mood-zone mood-zone-eg"></div>
+        </div>
+        <div id="mood-needle" class="mood-needle hidden"></div>
+      </div>
+      <div class="mood-scale">
+        <span>Extreme Fear</span><span>Fear</span><span>Neutral</span><span>Greed</span><span>Extreme Greed</span>
+      </div>
+      <p id="mood-source" class="source-line mood-source">Fear &amp; Greed Index — Alternative.me</p>
+    </div>
   </section>
 
   <!-- Built on Solana -->

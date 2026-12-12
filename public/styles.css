@@ -201,6 +201,26 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 .fresh-grill { color: var(--accent); border-color: var(--accent); }
 .fresh-eaten { color: #ffd9a8; border-color: var(--accent); background: #33230a; }
 
+/* ---------- market mood (fear & greed) ---------- */
+.mood-intro { max-width: 760px; font-size: .98rem; line-height: 1.65; }
+.mood-panel { background: linear-gradient(180deg, rgba(255, 93, 122, .05), rgba(20, 241, 149, .04)); border: 1px solid var(--line); border-radius: 16px; padding: 1.3rem 1.6rem 1.1rem; margin-top: .8rem; }
+.mood-readout { display: flex; align-items: baseline; gap: .9rem; flex-wrap: wrap; }
+.mood-value { font-size: 3.1rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.mood-label { font-size: 1.3rem; font-weight: 700; }
+.mood-meter { position: relative; margin-top: 1.15rem; }
+.mood-bar { display: flex; height: 18px; border-radius: 999px; overflow: hidden; border: 1px solid var(--line); }
+.mood-zone { flex: 1 1 0; }
+.mood-zone-ef { background: #cf2233; }
+.mood-zone-f { background: #ff7a00; }
+.mood-zone-n { background: #a79c5f; }
+.mood-zone-g { background: #63d68b; }
+.mood-zone-eg { background: #14f195; }
+.mood-needle { position: absolute; top: -7px; bottom: -7px; left: 0; width: 3px; margin-left: -1.5px; background: #fff; border-radius: 2px; box-shadow: 0 0 10px rgba(255, 255, 255, .85), 0 0 3px rgba(255, 255, 255, .9); transition: left 1.1s cubic-bezier(.22, .8, .3, 1); }
+.mood-needle::before { content: ""; position: absolute; top: -6px; left: 50%; transform: translateX(-50%); border: 6px solid transparent; border-top: 7px solid #fff; border-bottom: 0; }
+.mood-scale { display: flex; margin-top: .5rem; }
+.mood-scale span { flex: 1 1 0; text-align: center; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.mood-source { margin: .8rem 0 0; }
+
 /* ---------- built on solana ---------- */
 .solana-section { background: linear-gradient(180deg, rgba(153, 69, 255, .07), rgba(20, 241, 149, .04)); border: 1px solid var(--line); border-radius: 16px; padding: 1.6rem 1.6rem 1.4rem; }
 .solana-intro { max-width: 760px; font-size: .98rem; line-height: 1.65; }

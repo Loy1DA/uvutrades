@@ -2383,6 +2383,15 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('last 90 days of real Solana swaps') &&
     pageHtml.includes('Paper first, on-chain by design') &&
     pageHtml.includes('built in the open with the Superteam and hackathon community'));
+  check('layout: the Market Mood section sits between What\'s Cooking and Built on Solana, with its eyebrow, headline and description',
+    pageHtml.indexOf('cooking-section') !== -1 &&
+    pageHtml.indexOf('cooking-section') < pageHtml.indexOf('id="mood"') &&
+    pageHtml.indexOf('id="mood"') < pageHtml.indexOf('id="solana"') &&
+    pageHtml.includes('>Market Mood</p>') && pageHtml.includes("The market's mood,") &&
+    pageHtml.includes('Sentiment is the weather your worst habits happen in') &&
+    pageHtml.includes('Extreme Fear') && pageHtml.includes('Extreme Greed'));
+  check('layout: the old one-line mood readout is gone from the desk — the section supersedes it',
+    !pageHtml.includes('id="market-mood"'));
   check('layout: What\'s Cooking wears the blue label, the specials headline and the herd-flag intro',
     pageHtml.includes('kicker kicker-blue') &&
     pageHtml.includes("Tonight's specials:") && pageHtml.includes('what the crowd is hungry for.') &&
@@ -2496,9 +2505,13 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       gB('screener-body').innerHTML.includes('risk-badge') && gB('screener-body').innerHTML.includes('Danger')
       && gB('screener-body').innerHTML.includes('High holder concentration'));
     await runB('loadMood()');
-    check('market mood: the desk line names the value, label and source',
-      gB('market-mood').textContent.includes('74') && gB('market-mood').textContent.includes('Greed')
-      && gB('market-mood').textContent.includes('Alternative.me'));
+    check('market mood: the meter shows the value and its label, big',
+      gB('mood-value').textContent === '74' && gB('mood-label').textContent === 'Greed');
+    check('market mood: the needle sits at the value on the meter, visible',
+      gB('mood-needle').style.left === '74%' && !gB('mood-needle').classList.contains('hidden'));
+    check('market mood: the source line names the index, the provider and the reading date',
+      gB('mood-source').textContent.includes('Fear & Greed Index') && gB('mood-source').textContent.includes('Alternative.me')
+      && gB('mood-source').textContent.includes('2026-12-12'));
     await runB('loadSolana()');
     check('solana strip: the Pyth SOL cross-check rides along, labelled',
       gB('solana-strip').textContent.includes('(Pyth)') && gB('solana-strip').textContent.includes('57.55'));
@@ -2563,6 +2576,28 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     check('stop breach: no stored stop or too-short a series → no flag, ever',
       runB("stopBreachFlag({ symbol: 'sol', opens: [{ ts: 0, price: 100, sizeUsd: 100 }], exitStop: null, endTs: 999999999, candles: [] })") === null
       && runB("stopBreachFlag({ symbol: 'sol', opens: [{ ts: 0, price: 100, sizeUsd: 100 }], exitStop: -0.1, endTs: 999999999, candles: [{ ts: 0, open: 1, high: 1, low: 1, close: 1 }] })") === null);
+  }
+
+  // ---- market mood meter: the unavailable state is shown, never faked ----
+  {
+    const tM = buildContext();
+    const gM = tM.getEl, runM = tM.run;
+    tM.setFetch(async (url) => String(url).includes('/api/mood')
+      ? { ok: true, json: async () => ({ value: null, label: null, date: null, source: 'Alternative.me Fear & Greed Index' }) }
+      : { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) });
+    await tick(10);
+    await runM('loadMood()');
+    await tick();
+    check('market mood: an unreadable index shows the unavailable state — no needle, no invented number',
+      gM('mood-value').textContent === '—' && gM('mood-label').textContent.includes('unavailable')
+      && gM('mood-needle').classList.contains('hidden') && gM('mood-needle').style.left !== '0%');
+    check('market mood: the unavailable source line says the index could not be read',
+      gM('mood-source').textContent.includes('could not be read'));
+    tM.setFetch(async () => { throw new Error('network down'); });
+    await runM('loadMood()');
+    await tick();
+    check('market mood: a failed fetch lands in the same honest unavailable state',
+      gM('mood-value').textContent === '—' && gM('mood-needle').classList.contains('hidden'));
   }
 
   console.log(`\nAll ${passed} checks passed.`);

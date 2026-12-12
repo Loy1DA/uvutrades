@@ -822,21 +822,43 @@ function updateRiskWarning() {
 }
 
 // ---------------- market mood (Fear & Greed) ----------------
-// One small line in the desk: the market's mood, named with its
-// source and day. Unavailable is a sentence, not a silence — a mood
-// the desk can't read is stated, never guessed.
+// The Market Mood section's meter: the Fear & Greed Index as a
+// gauge with a needle, not a footnote in the desk. Unavailable is
+// a state the meter shows — needle hidden, no invented number —
+// a mood the desk can't read is stated, never guessed.
+const MOOD_ZONE_COLORS = ['#cf2233', '#ff7a00', '#a79c5f', '#63d68b', '#14f195'];
+function moodZoneIndex(value) {
+  return Math.max(0, Math.min(4, Math.floor(value / 20)));
+}
 async function loadMood() {
-  const el = document.getElementById('market-mood');
-  if (!el) return;
+  const valueEl = document.getElementById('mood-value');
+  if (!valueEl) return;
+  const labelEl = document.getElementById('mood-label');
+  const needleEl = document.getElementById('mood-needle');
+  const sourceEl = document.getElementById('mood-source');
+  const showUnavailable = () => {
+    valueEl.textContent = '—';
+    valueEl.style.color = '';
+    if (labelEl) labelEl.textContent = 'Market mood unavailable right now';
+    if (needleEl) needleEl.classList.add('hidden');
+    if (sourceEl) sourceEl.textContent = 'Fear & Greed Index — Alternative.me · could not be read right now';
+  };
   try {
     const res = await fetchWithTimeout('/api/mood');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const j = await res.json();
-    el.textContent = j && j.value != null
-      ? `Market mood: ${j.value} · ${j.label} — Fear & Greed Index (Alternative.me)${j.date ? ` · ${j.date}` : ''}`
-      : 'Market mood unavailable right now — the Fear & Greed Index (Alternative.me) could not be read.';
+    if (!j || j.value == null) { showUnavailable(); return; }
+    const v = Math.max(0, Math.min(100, Math.round(j.value)));
+    valueEl.textContent = String(v);
+    valueEl.style.color = MOOD_ZONE_COLORS[moodZoneIndex(v)];
+    if (labelEl) labelEl.textContent = j.label || '';
+    if (needleEl) {
+      needleEl.classList.remove('hidden');
+      needleEl.style.left = `${v}%`;
+    }
+    if (sourceEl) sourceEl.textContent = `Fear & Greed Index — Alternative.me${j.date ? ` · ${j.date}` : ''}`;
   } catch {
-    el.textContent = 'Market mood unavailable right now — the Fear & Greed Index (Alternative.me) could not be read.';
+    showUnavailable();
   }
 }
 

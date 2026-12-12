@@ -151,12 +151,14 @@ Hermes is never hammered. Verified against ground truth at build
 time: CoinGecko and DexScreener agreed (SOL $57.55, BTC $47,814)
 while the on-chain fossil read $119.23 / $52,326.
 
-### Fear & Greed — the market mood line
+### Fear & Greed — the Market Mood section
 
 `GET https://api.alternative.me/fng/?limit=1` (keyless, the index's
-own publisher) feeds `/api/mood` and the desk's "Market mood" line:
-value, classification, source, and the reading's own UTC date,
-cached an hour. On failure the line says so plainly. The same
+own publisher) feeds `/api/mood` and the Market Mood section's
+meter (its own section between What's Cooking and Built on
+Solana): value, classification, source, and the reading's own UTC
+date, cached an hour. On failure the meter shows its unavailable
+state — no needle, no invented number. The same
 endpoint repaired the What's Cooking scanner (`scan.py`), whose
 sentiment line had been missing: the scanner now pulls it fail-soft
 into its daily snapshot (`fear_greed` / `fear_greed_feed`), omitted
