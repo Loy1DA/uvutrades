@@ -2371,7 +2371,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('Born on Solana..') && pageHtml.includes('Built for those who live there too') &&
     pageHtml.includes('See what your last 90 days say about you'));
   check('layout: the proof strip is the preview four-stat row (flags · patterns · score · $0)',
-    pageHtml.includes('<strong>9</strong><span>habit flags') &&
+    pageHtml.includes('<strong>11</strong><span>habit flags') &&
     pageHtml.includes('<strong>4</strong><span>whole-history patterns') &&
     pageHtml.includes('<strong>100</strong><span>the Habit Score, out of 100 over your last 20 opens') &&
     pageHtml.includes('<strong>$0</strong><span>at risk'));
