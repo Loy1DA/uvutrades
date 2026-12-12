@@ -846,7 +846,11 @@ function buildPaper() {
   const sandbox = {
     console: { log() {}, warn() {}, error() {}, info() {} }, TextEncoder, URL, Blob, setTimeout, clearTimeout, AbortController,
     setInterval: () => 1, clearInterval() {},
-    localStorage: { _m: new Map(), getItem(k) { return this._m.has(k) ? this._m.get(k) : null; }, setItem(k, v) { this._m.set(k, String(v)); }, removeItem(k) { this._m.delete(k); } },
+    // The desk boots as a RETURNING visitor holding the saved form of
+    // the untouched $10,000 account: since the first-visit preload
+    // shipped, virgin storage would boot into the sample history and
+    // its 41 scripted entries would pollute the parity log.
+    localStorage: { _m: new Map([['uvutrades.v1', JSON.stringify({ cash: 10_000, realized: 0, positions: [], log: [], lastCloseByCoin: {}, lastFullCloseByCoin: {}, lastClose: null, lastTradeAt: 0 })]]), getItem(k) { return this._m.has(k) ? this._m.get(k) : null; }, setItem(k, v) { this._m.set(k, String(v)); }, removeItem(k) { this._m.delete(k); } },
     fetch: async (url) => (String(url).includes('/api/markets')
       ? { ok: true, json: async () => ({ stubbed: false, source: 'test', fetchedAt: new Date(sandbox.__now).toISOString(), markets: Object.keys(prices).map(coinOf) }) }
       : { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: '', specials: [] }) }),
