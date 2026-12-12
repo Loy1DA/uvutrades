@@ -21,12 +21,20 @@
 <header class="topbar">
   <div class="brand">
     <img class="brand-logo" src="logo-mark.webp" alt="UvU Trades logo" width="40" height="40">
-    <span class="brand-name">UvU Trades</span>
+    <span class="brand-text">
+      <span class="brand-name">UvU Trades</span>
+      <span class="brand-sub">You vs You</span>
+    </span>
   </div>
+  <nav class="topnav" aria-label="Sections">
+    <a href="#mirror">Wallet Mirror</a>
+    <a href="#report">Habit Report</a>
+    <a href="#desk">Screener</a>
+    <a href="#solana">On Solana</a>
+  </nav>
   <div class="wallet-box">
     <button id="wallet-btn" class="btn btn-wallet">Connect Solana Wallet</button>
     <p id="wallet-status" class="wallet-status">Not connected</p>
-    <p id="solana-strip" class="muted small hidden"></p>
   </div>
 </header>
 
@@ -38,16 +46,17 @@
   <!-- Hero -->
   <section class="hero">
     <div class="hero-copy">
-      <p class="kicker">Paper trading · Habit engine · Wallet Mirror</p>
-      <h2 class="hero-title">Your P&amp;L is luck.<br><span class="grad">Your habits are you.</span></h2>
-      <p class="hero-sub">UvU Trades is a $10,000 paper-trading desk with a habit engine underneath. Every trade is timed, sized, and priced against the token's own week — and graded on what you <em>did</em>: the revenge trade, the chase, the clean cut, the plan you actually followed. A reason is welcome, never required.</p>
+      <p class="hero-badge">● Launching on Solana · Built on SOL</p>
+      <h1 class="hero-title">Your P&amp;L is luck.<br>Your habits are <span class="grad">you.</span><span class="hero-script"><span class="hs-orange">Degen hours</span> <span class="hs-green">at Solana Speed</span></span></h1>
+      <p class="hero-sub">UvU Trades is a $10,000 paper-trading desk with a habit engine underneath. Every trade is timed, sized, and priced against the token's own week — and graded on what you did: the revenge trade, the chase, the clean cut, the plan you actually followed. A reason is welcome, never required.</p>
       <div class="hero-ctas">
-        <a class="btn btn-primary" href="#desk">Open the desk</a>
-        <a class="btn btn-ghost" href="#mirror">Run the Wallet Mirror</a>
+        <a class="btn btn-primary" href="#desk">Start paper trading — $10,000 on us</a>
+        <a class="btn btn-ghost" href="#mirror">Mirror my real wallet</a>
       </div>
-      <p class="hero-script"><span class="hs-orange">Degen hours</span> <span class="hs-green">at Solana Speed</span></p>
+      <p class="hero-checks"><span>✓ No real funds, ever</span><span>✓ No sign-up to start</span><span>✓ Every flag shows its numbers</span></p>
     </div>
     <div class="hero-card">
+      <p class="hero-card-label">Habit Report <span class="muted">— the engine's grade, live</span></p>
       <div class="hero-score">
         <div class="ring-wrap">
           <svg class="ring" width="132" height="132" viewBox="0 0 132 132" aria-hidden="true">
@@ -68,54 +77,80 @@
           <p id="hero-score-note" class="muted small">Make a few paper trades — or load the sample history in the report below — and your score appears here.</p>
         </div>
       </div>
+      <div id="hero-flag-chips" class="hero-chips"></div>
+      <div id="hero-credit-chips" class="hero-chips"></div>
       <div class="uvu-bars">
         <p class="uvu-title">You vs You</p>
         <div class="uvu-row"><span class="uvu-label">Recent</span><div class="bar"><i id="hero-uvu-recent-bar"></i></div><strong id="hero-uvu-recent">—</strong></div>
         <div class="uvu-row"><span class="uvu-label">Before</span><div class="bar"><i id="hero-uvu-prior-bar"></i></div><strong id="hero-uvu-prior">—</strong></div>
         <p id="hero-uvu-note" class="muted small">You vs You unlocks at 6 opens — your recent stretch against the one before it.</p>
       </div>
+      <div id="hero-callout" class="hero-callout hidden">
+        <p class="hero-callout-title">Caught it before it cost you</p>
+        <p id="hero-callout-text" class="small"></p>
+      </div>
     </div>
   </section>
 
   <div class="proof-strip">
-    <span><strong>9</strong> habit flags</span>
-    <span><strong>4</strong> behavior patterns</span>
-    <span><strong>5</strong> good-habit credits</span>
-    <span><strong>575</strong> automated checks</span>
-    <span><strong>$0</strong> at risk</span>
+    <div class="proof-stat"><strong>9</strong><span>habit flags — computed from behavior alone, and every one prints its numbers</span></div>
+    <div class="proof-stat"><strong>4</strong><span>whole-history patterns — disposition, tilt, martingale, pace</span></div>
+    <div class="proof-stat"><strong>100</strong><span>the Habit Score, out of 100 over your last 20 opens — P&amp;L shown, never scored</span></div>
+    <div class="proof-stat"><strong>$0</strong><span>at risk — paper balance, real prices, real discipline</span></div>
   </div>
 
   <!-- Wallet Mirror: the first feature -->
-  <section class="card feature" id="mirror">
-    <div class="section-head">
-      <div>
-        <p class="kicker">Wallet Mirror</p>
-        <h2 class="section-title">The same checks, on the trades you really made</h2>
+  <section class="feature" id="mirror">
+    <p class="kicker">Wallet Mirror</p>
+    <h2 class="section-title">Your real wallet, <span class="grad">held up to the light.</span></h2>
+    <div class="feature-grid">
+      <div class="feature-copy">
+        <p class="source-line">The Mirror reads your real wallet's last 90 days of swaps and grades the habits behind them with the same checks as the paper desk. Signing a short message proves the wallet is yours — read-only: no transaction, nothing moves, and the Mirror shows flags and the good habits it can see, never a score.</p>
+        <ul class="feature-bullets">
+          <li><strong>The same checks as the desk</strong> — flags, patterns and good-habit credits, run on the trades you really made.</li>
+          <li><strong>Read-only by design</strong> — one signed message proves the wallet is yours. No transaction, nothing moves, and never a score.</li>
+          <li><strong>Receipts, not verdicts</strong> — every flag carries a Proof button that pulls the trade's actual on-chain record — status, slot and block time — fetched live.</li>
+        </ul>
       </div>
-      <button id="mirror-run-btn" class="btn btn-wallet">Run my Mirror report</button>
+      <div class="tool-panel">
+        <div class="section-head">
+          <h3 class="panel-title">See what your last 90 days say about you</h3>
+          <button id="mirror-run-btn" class="btn btn-wallet">Run my Mirror report</button>
+        </div>
+        <p id="mirror-status" class="muted small"></p>
+        <div id="mirror-results"></div>
+      </div>
     </div>
-    <p class="source-line">The Mirror reads your real wallet's last 90 days of swaps and grades the habits behind them with the same checks as the paper desk. Signing a short message proves the wallet is yours — read-only: no transaction, nothing moves, and the Mirror shows flags and the good habits it can see, never a score.</p>
-    <p id="mirror-status" class="muted small"></p>
-    <div id="mirror-results"></div>
   </section>
 
   <!-- Habit Report -->
-  <section class="card feature">
-    <div class="section-head">
-      <div>
-        <p class="kicker">Habit Report</p>
-        <h2>Habit report</h2>
+  <section class="feature" id="report">
+    <p class="kicker">Habit Report</p>
+    <h2 class="section-title">A score you can <span class="grad">win back.</span></h2>
+    <div class="feature-grid">
+      <div class="feature-copy">
+        <ul class="feature-bullets">
+          <li><strong>The score, out loud</strong> — every deduction and every credit prints its evidence. Nothing is hidden in a black box.</li>
+          <li><strong>You vs You</strong> — your recent opens graded against the stretch right before them, with the same machinery on both sides.</li>
+          <li><strong>Copy it out, share it</strong> — the whole report as plain text, ready to paste anywhere, in one tap.</li>
+        </ul>
+        <p class="muted">The bad habits deduct. The good habits earn points back — trade well and the grade climbs back, trade after trade. A bad week is a diagnosis, not a life sentence.</p>
       </div>
-      <div class="controls">
-        <button id="sample-btn" class="btn btn-ghost btn-small">Load a sample history</button>
-        <button id="copy-report-btn" class="btn btn-ghost btn-small">Copy report</button>
+      <div class="tool-panel">
+        <div class="section-head">
+          <h3 class="panel-title">Your habit report</h3>
+          <div class="controls">
+            <button id="sample-btn" class="btn btn-ghost btn-small">Load a sample history</button>
+            <button id="copy-report-btn" class="btn btn-ghost btn-small">Copy report</button>
+          </div>
+        </div>
+        <p class="muted">The bad habits deduct. The good habits earn points back. Every line prints its evidence — nothing is hidden in a black box.</p>
+        <p id="sample-note" class="muted small hidden"></p>
+        <p><button id="sample-exit-btn" class="btn btn-ghost btn-small hidden">Back to my desk</button></p>
+        <div id="habit-report">
+          <p class="muted">Make a few trades — your report builds itself from what you do.</p>
+        </div>
       </div>
-    </div>
-    <p class="muted">The bad habits deduct. The good habits earn points back. Every line prints its evidence — nothing is hidden in a black box.</p>
-    <p id="sample-note" class="muted small hidden"></p>
-    <p><button id="sample-exit-btn" class="btn btn-ghost btn-small hidden">Back to my desk</button></p>
-    <div id="habit-report">
-      <p class="muted">Make a few trades — your report builds itself from what you do.</p>
     </div>
   </section>
 
@@ -123,7 +158,7 @@
   <section class="desk" id="desk">
     <div class="desk-head">
       <p class="kicker">The desk</p>
-      <h2 class="section-title">Trade paper. <span class="grad">Get graded.</span></h2>
+      <h2 class="section-title">The whole market, <span class="grad">one tap from a trade.</span></h2>
     </div>
 
     <section class="card account-card">
@@ -209,30 +244,13 @@
     </section>
   </section>
 
-  <!-- Built on Solana -->
-  <section class="solana-section">
-    <p class="kicker">Built on Solana</p>
-    <h2 class="section-title">Launching on SOL, <span class="grad">built for speed</span></h2>
-    <div class="solana-grid">
-      <div class="solana-point">
-        <h3>Building on Solana</h3>
-        <p class="muted">UvU Trades is launching on Solana: your wallet is your identity here — connect it and your paper account follows it, no email, no password. A deep, first-class Solana integration — up to an eventual partnership — is the goal on the roadmap, not a claim about today.</p>
-      </div>
-      <div class="solana-point">
-        <h3>Wallet-native Mirror</h3>
-        <p class="muted">The Wallet Mirror is Solana-native by design: one signed message proves the wallet is yours, the server reads its swaps from the chain, and every flag receipt carries a Proof button that pulls the trade's actual on-chain record — status, slot and block time, fetched live.</p>
-      </div>
-      <div class="solana-point">
-        <h3>Speed is a feature</h3>
-        <p class="muted">Habit checks only matter at the speed of trading. The desk reprices every 60 seconds, every logged trade is stamped with a live Solana slot reading, and the habit check fires inside the trade box — before you confirm, not after the damage.</p>
-      </div>
-    </div>
-  </section>
-
   <!-- What's Cooking -->
-  <section class="card">
+  <section class="feature cooking-section">
+    <p class="kicker kicker-blue">What's Cooking</p>
+    <h2 class="section-title">Tonight's specials: <span class="grad">what the crowd is hungry for.</span></h2>
+    <p class="source-line cooking-intro">The narratives people are searching for right now, served as specials with a freshness label. It describes attention, never direction — what people are searching for, not what to buy. And yes: buying straight off this board raises the herd flag.</p>
     <details class="cooking-details" open>
-      <summary><strong>What's Cooking</strong> — what people are searching for — not what to buy</summary>
+      <summary><strong>The board</strong> — live from the CoinGecko trending list</summary>
       <p id="cooking-source" class="source-line">Checking the kitchen…</p>
       <div id="cooking-list" class="cooking-list">
         <p class="muted">Loading…</p>
@@ -241,15 +259,41 @@
     </details>
   </section>
 
+  <!-- Built on Solana -->
+  <section class="solana-section" id="solana">
+    <p class="kicker">Built on Solana</p>
+    <h2 class="section-title">Launching on SOL — <span class="grad">and built to belong there.</span></h2>
+    <p class="source-line solana-intro">UvU isn't chain-shopping. The desk, the Mirror and the wallet connect are Solana-first from the first line — because the product only works at the speed and price Solana runs at. The ambition on the label: launch on SOL, grow inside the ecosystem, and earn a partnership by being worth one.</p>
+    <div class="solana-grid">
+      <div class="solana-point">
+        <p class="solana-tag">Why Solana</p>
+        <h3>Fast enough to catch you mid-click</h3>
+        <p class="muted">The habit check fires before you confirm — that only lands if the chain underneath settles in seconds, not minutes. Solana's speed is the product feature, not a spec sheet line.</p>
+      </div>
+      <div class="solana-point">
+        <p class="solana-tag">Wallet-native</p>
+        <h3>The Mirror reads Solana, natively</h3>
+        <p class="muted">One read-only signature and the Mirror grades your last 90 days of real Solana swaps, with on-chain receipts for every flag. No bridge, no port — the wallet you already use is the login.</p>
+      </div>
+      <div class="solana-point">
+        <p class="solana-tag">The Launch</p>
+        <h3>Paper first, on-chain by design</h3>
+        <p class="muted">The paper desk is live today on real prices. The launch path runs straight onto Solana: same engine, same flags, real wallets — built in the open with the Superteam and hackathon community around it.</p>
+      </div>
+    </div>
+    <p id="solana-strip" class="muted small hidden"></p>
+  </section>
+
   <!-- Closing CTA -->
   <section class="cta">
-    <img class="cta-mark" src="logo-mark.webp" alt="" width="64" height="64">
-    <h2 class="section-title">Your P&amp;L is luck.<br><span class="grad">Your habits are you.</span></h2>
-    <p class="muted">Start with $10,000 of paper money and a clean slate. The engine is watching what you do — in both directions.</p>
+    <img class="cta-lockup" src="logo-lockup.webp" alt="UvU Trades" width="340">
+    <h2 class="section-title">Your next trade is already <span class="grad">telling on you.</span></h2>
+    <p class="muted">Find out what it says — with paper money first, and your real wallet whenever you're ready to look. Launching on Solana.</p>
     <div class="hero-ctas">
-      <a class="btn btn-primary" href="#desk">Open the desk</a>
-      <a class="btn btn-ghost" href="#mirror">Run the Wallet Mirror</a>
+      <a class="btn btn-primary" href="#desk">Open the live desk</a>
+      <a class="btn btn-ghost" href="https://www.youtube.com/watch?v=AAoIg2LChG8" target="_blank" rel="noopener">Watch the 3-minute demo</a>
     </div>
+    <p class="cta-fine muted small">Free · paper trading only · not financial advice</p>
   </section>
 </main>
 

@@ -589,14 +589,29 @@ function renderCooking(payload) {
     list.innerHTML = '<p class="muted">The kitchen\'s quiet right now — nothing new is trending. Check back later.</p>';
     return;
   }
-  list.innerHTML = specials.map((s) => `
+  // The board as numbered specials: dish name as the headline, the
+  // plain-language sentence under it, the freshness chip, and the
+  // coin's evidence line (its rank among the searched coins and its
+  // 24h move) beneath — descriptive record only, never a tip.
+  list.innerHTML = specials.map((s, i) => {
+    const evidence = [];
+    if (s.kind === 'coin' && s.coinId && trendingRank.get(s.coinId)) {
+      evidence.push(`#${trendingRank.get(s.coinId)} on the most-searched list`);
+    }
+    if (s.change24hPct != null && Number.isFinite(Number(s.change24hPct))) {
+      evidence.push(`24h ${fmtPct(Number(s.change24hPct))}`);
+    }
+    return `
     <div class="special">
+      <p class="special-no">Special Nº ${i + 1}</p>
       <div class="head">
-        <strong>${esc(s.name)}</strong>
+        <strong class="special-name">${esc(s.name)}</strong>
         <span class="fresh ${FRESH_CLASS[s.freshness] || ''}">${esc(s.freshness)}</span>
       </div>
       <p>${esc(s.sentence)}</p>
-    </div>`).join('');
+      ${evidence.length ? `<p class="special-evidence">${evidence.join(' · ')}</p>` : ''}
+    </div>`;
+  }).join('');
 }
 
 async function loadCooking() {
@@ -1767,6 +1782,40 @@ function updateHero(r) {
     uvuNote.textContent = r.uvu
       ? `Delta ${r.uvu.delta >= 0 ? '+' : ''}${r.uvu.delta} — the recent stretch grades ${r.uvu.delta >= 0 ? 'better' : 'worse'} than the one before it.`
       : 'You vs You unlocks at 6 opens — your recent stretch against the one before it.';
+  }
+  // The hero card carries the report's chips too: every deduction as
+  // a flag chip with its points, every credit as a green chip — the
+  // same per-type lines the report prints, never a painted sample.
+  const flagChips = document.getElementById('hero-flag-chips');
+  if (flagChips) {
+    flagChips.innerHTML = r.score && r.score.deductions.length
+      ? r.score.deductions.map((d) => `<span class="hchip hchip-flag">${esc(d.type)} ×${d.count} · −${d.points}</span>`).join('')
+      : '';
+  }
+  const creditChips = document.getElementById('hero-credit-chips');
+  if (creditChips) {
+    creditChips.innerHTML = r.score && r.score.credits.length
+      ? r.score.credits.map((c) => `<span class="hchip hchip-credit">✓ ${esc(c.type)} ×${c.count} · +${c.points}</span>`).join('')
+      : '';
+  }
+  // The callout quotes the newest thing the engine caught inside the
+  // score's window, in the flag's own words — the same text the trade
+  // box showed before the trade was confirmed. Nothing caught, or no
+  // score yet: the callout stays hidden rather than inventing one.
+  const callout = document.getElementById('hero-callout');
+  const calloutText = document.getElementById('hero-callout-text');
+  if (callout && calloutText) {
+    let caught = '';
+    if (r.score) {
+      const opens = state.log.filter((e) => e.type === 'open');
+      const entries = sliceEntries(opens.slice(-SCORE_WINDOW_OPENS));
+      for (let i = entries.length - 1; i >= 0 && !caught; i--) {
+        const fl = entries[i].flags || [];
+        if (fl.length) caught = fl[fl.length - 1];
+      }
+    }
+    calloutText.textContent = caught;
+    callout.classList.toggle('hidden', !caught);
   }
 }
 

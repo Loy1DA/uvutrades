@@ -167,6 +167,10 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   await tick();
   check('screener renders live rows', getEl('screener-body').innerHTML.includes('Surge Token'));
   check('account starts at $10,000 cash', run('state.cash') === 10_000);
+  check('hero card: an untraded desk shows the empty state — no chips, callout hidden, no painted score',
+    getEl('hero-score-num').textContent === '—' &&
+    getEl('hero-flag-chips').innerHTML === '' && getEl('hero-credit-chips').innerHTML === '' &&
+    getEl('hero-callout').classList.contains('hidden'));
 
   // ---- open #1: chasing-green flag + size hint + decision log entry ----
   run("openTradeModal('surge-token')");
@@ -323,7 +327,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     stubbed: false, quiet: false, source: 'CoinGecko trending (test)', fetchedAt: new Date().toISOString(),
     specials: [
       { kind: 'category', name: 'The Test Narrative Special', sentence: 'A shelf of test coins everyone is searching for.', freshness: 'On the grill', change24hPct: 4.2 },
-      { kind: 'coin', name: 'The Fresh Token Plate', sentence: 'Fresh Token appeared on the most-searched list for the first time.', freshness: 'Just smelling it', change24hPct: 2.1 },
+      { kind: 'coin', coinId: 'fresh-token', name: 'The Fresh Token Plate', sentence: 'Fresh Token appeared on the most-searched list for the first time.', freshness: 'Just smelling it', change24hPct: 2.1 },
     ],
   };
   const routeFetch = (cooking) => async (url) => url.includes('/api/cooking')
@@ -334,6 +338,10 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check("What's Cooking renders specials", getEl('cooking-list').innerHTML.includes('The Test Narrative Special'));
   check("What's Cooking shows freshness labels", getEl('cooking-list').innerHTML.includes('On the grill') && getEl('cooking-list').innerHTML.includes('Just smelling it'));
   check("What's Cooking shows the descriptive sentence", getEl('cooking-list').innerHTML.includes('most-searched list for the first time'));
+  check("What's Cooking presents the board as numbered specials with the coin evidence line",
+    getEl('cooking-list').innerHTML.includes('Special Nº 1') && getEl('cooking-list').innerHTML.includes('Special Nº 2') &&
+    getEl('cooking-list').innerHTML.includes('#1 on the most-searched list') &&
+    getEl('cooking-list').innerHTML.includes('24h +2.10%'));
 
   t.setFetch(routeFetch({ stubbed: false, quiet: true, source: 'CoinGecko trending (test)', fetchedAt: new Date().toISOString(), specials: [] }));
   await run('loadCooking()');
@@ -2029,6 +2037,19 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     repS.score && repS.score.value === 71 && repS.score.deductions.length === 8 &&
     repS.score.deductionPoints === 40 && repS.score.creditPoints === 11 &&
     gS('habit-report').innerHTML.includes('score-big">71<'));
+  check('hero card: the sample fills the hero with the same computed report (71, −40/+11, YvY 92 vs 80)',
+    gS('hero-score-num').textContent === '71' &&
+    gS('hero-score-note').textContent.includes('−40 in deductions · +11 in credits') &&
+    gS('hero-uvu-recent').textContent === '92' && gS('hero-uvu-prior').textContent === '80' &&
+    gS('hero-uvu-note').textContent.includes('Delta +12'));
+  check('hero card: flag chips carry every deduction line with its points, credit chips every credit',
+    repS.score.deductions.every((d) => gS('hero-flag-chips').innerHTML.includes(`${d.type} ×${d.count} · −${d.points}`)) &&
+    repS.score.credits.every((c) => gS('hero-credit-chips').innerHTML.includes(`${c.type} ×${c.count} · +${c.points}`)) &&
+    gS('hero-flag-chips').innerHTML.includes('hchip-flag') &&
+    gS('hero-credit-chips').innerHTML.includes('Steady sizing ×9 · +5'));
+  check('hero card: the caught-it callout quotes the newest flag the engine caught in the window',
+    !gS('hero-callout').classList.contains('hidden') &&
+    gS('hero-callout-text').textContent.includes('⚑'));
   check('sample: all five good habits earn credits in the window',
     JSON.stringify(repS.score.credits.map((c) => [c.type, c.count, c.points])) === JSON.stringify([
       ['Followed the plan', 2, 2],
@@ -2184,7 +2205,61 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('<details class="cooking-details" open>'));
   check('layout: the Wallet Mirror section precedes the Habit report section',
     pageHtml.indexOf('id="mirror"') !== -1 &&
-    pageHtml.indexOf('id="mirror"') < pageHtml.indexOf('<h2>Habit report</h2>'));
+    pageHtml.indexOf('id="mirror"') < pageHtml.indexOf('id="report"'));
+  // ---- exact-layout rebuild (Eric, 2026-12-12): the live page wears
+  // the approved preview's layout, not its colors on the old skeleton ----
+  check('layout: the header carries the centered section nav (Mirror · Report · Screener · On Solana)',
+    pageHtml.includes('href="#mirror">Wallet Mirror</a>') &&
+    pageHtml.includes('href="#report">Habit Report</a>') &&
+    pageHtml.includes('href="#desk">Screener</a>') &&
+    pageHtml.includes('href="#solana">On Solana</a>') &&
+    pageHtml.includes('<span class="brand-sub">You vs You</span>'));
+  check('layout: the Solana status strip lives outside the header (in the On Solana section)',
+    pageHtml.indexOf('id="solana-strip"') > pageHtml.indexOf('</header>') &&
+    pageHtml.indexOf('id="solana-strip"') > pageHtml.indexOf('id="solana"'));
+  check('layout: the hero wears the preview composition (badge, integrated script line, CTAs, checkmarks)',
+    pageHtml.includes('Launching on Solana · Built on SOL') &&
+    pageHtml.includes('Your habits are <span class="grad">you.</span>') &&
+    pageHtml.includes('Start paper trading — $10,000 on us') &&
+    pageHtml.includes('Mirror my real wallet') &&
+    pageHtml.includes('✓ No real funds, ever') &&
+    pageHtml.includes('✓ No sign-up to start') &&
+    pageHtml.includes('✓ Every flag shows its numbers'));
+  check('layout: the hero card has the report-card slots (flag chips, credit chips, caught-it callout)',
+    pageHtml.includes('id="hero-flag-chips"') &&
+    pageHtml.includes('id="hero-credit-chips"') &&
+    pageHtml.includes('id="hero-callout"') &&
+    pageHtml.includes('Caught it before it cost you'));
+  check('layout: the feature sections carry the preview headlines',
+    pageHtml.includes('Your real wallet,') && pageHtml.includes('held up to the light.') &&
+    pageHtml.includes('A score you can') && pageHtml.includes('win back.') &&
+    pageHtml.includes('The whole market,') && pageHtml.includes('one tap from a trade.') &&
+    pageHtml.includes('Launching on SOL —') && pageHtml.includes('and built to belong there.') &&
+    pageHtml.includes('See what your last 90 days say about you'));
+  check('layout: the proof strip is the preview four-stat row (flags · patterns · score · $0)',
+    pageHtml.includes('<strong>9</strong><span>habit flags') &&
+    pageHtml.includes('<strong>4</strong><span>whole-history patterns') &&
+    pageHtml.includes('<strong>100</strong><span>the Habit Score, out of 100 over your last 20 opens') &&
+    pageHtml.includes('<strong>$0</strong><span>at risk'));
+  check('layout: the On Solana section carries Eric\'s exact intro and card copy (90 days, partnership as ambition)',
+    pageHtml.includes("UvU isn't chain-shopping") &&
+    pageHtml.includes('earn a partnership by being worth one') &&
+    pageHtml.includes('Fast enough to catch you mid-click') &&
+    pageHtml.includes('The Mirror reads Solana, natively') &&
+    pageHtml.includes('last 90 days of real Solana swaps') &&
+    pageHtml.includes('Paper first, on-chain by design') &&
+    pageHtml.includes('built in the open with the Superteam and hackathon community'));
+  check('layout: What\'s Cooking wears the blue label, the specials headline and the herd-flag intro',
+    pageHtml.includes('kicker kicker-blue') &&
+    pageHtml.includes("Tonight's specials:") && pageHtml.includes('what the crowd is hungry for.') &&
+    pageHtml.includes('buying straight off this board raises the herd flag'));
+  check('layout: the closing CTA is the lockup, the telling-on-you headline, the demo button and the fine print',
+    pageHtml.includes('<img class="cta-lockup" src="logo-lockup.webp"') &&
+    pageHtml.includes('Your next trade is already <span class="grad">telling on you.</span>') &&
+    pageHtml.includes('Open the live desk') &&
+    pageHtml.includes('Watch the 3-minute demo') &&
+    pageHtml.includes('https://www.youtube.com/watch?v=AAoIg2LChG8') &&
+    pageHtml.includes('Free · paper trading only · not financial advice'));
 
   // ---- Wallet Mirror window + P&L line (Eric, 2026-12-12) ----
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
