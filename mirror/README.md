@@ -4,9 +4,10 @@ Branch `mirror-trading`. Builds to spec v1.3 (`/workspace/tradintime/wallet-mirr
 Analysis runs on the server (§11.1 #1).
 
 ## Run the tests
-- Existing paper desk: `npm test` → 274 checks.
-- Mirror units, fixtures and C-rules: `node test/mirror.test.js` → 83 checks. `npm run test:mirror` runs this file only; `package.json` is left as is until merge (Orchestrator).
-- Engine, proof, cache, routes and the server spawn: `node test/mirror-engine.test.js` → 126 checks.
+- Existing paper desk: `npm test` → 429 checks.
+- Mirror units, fixtures and C-rules: `node test/mirror.test.js` → 86 checks. `npm run test:mirror` runs this file only; `package.json` is left as is until merge (Orchestrator).
+- Engine, proof, cache, routes and the server spawn: `node test/mirror-engine.test.js` → 146 checks.
+- Proof receipts: `node test/mirror-proof.test.js` → 14 checks. Calibration: `node test/calibration.test.js` → 28 checks. Data feeds: `node test/feeds.test.js` → 57 checks. Suite total: 760.
 
 None of the tests use the network or the key. The live data is frozen in `test/fixtures/`.
 
@@ -48,7 +49,7 @@ Success is always 200. Every non-2xx body is exactly `{error:{code, reason}}`. E
 
 Cache (§11.5, WQ-24 default): READY and CAP_REACHED are cached 300 s per proven wallet; PAGE_FAILED and no-row errors are not. If `MIRROR_CACHE_FAILED` is turned on, only a PAGE_FAILED PARTIAL is cached — a no-row error is never cached (§11.17 V-1). Logout ends only its own proof, always clears the wallet cache, and aborts an in-flight walk only when no other live proof remains (§11.17 V-2). No timers: refresh is manual.
 
-The server sends raw numbers: decimal strings for `realized.usd`, every cost-column `…Usd`, `receipts[].usd`, slice and open-lot `qty`; JS numbers for entries and report ratios; epoch-ms `ts`. No `$` formatting, no cap sentence (the FE builds "newest 2000, from <ts>"), and the tilt sentence holds `{time}` with `tiltCloseTs`.
+The server sends raw numbers: decimal strings for `realized.usd`, every cost-column `…Usd`, `receipts[].usd`, slice and open-lot `qty`; JS numbers for entries and report ratios; epoch-ms `ts`. No `$` formatting, no cap sentence (the FE builds "newest 300, from <ts>"), and the tilt sentence holds `{time}` with `tiltCloseTs`.
 
 ## FE vs TE differences
 All 15 were ruled by spec §11.13 and applied on the TE side (v1.3 pass); the old list is withdrawn. The TE half of each:
