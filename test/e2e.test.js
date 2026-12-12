@@ -2013,6 +2013,9 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     fs.existsSync(path.join(__dirname, '..', 'public', 'og-card.png')));
   check("cooking: the What's Cooking panel renders open by default",
     pageHtml.includes('<details class="cooking-details" open>'));
+  check('layout: the Wallet Mirror section precedes the Habit report section',
+    pageHtml.indexOf('id="mirror"') !== -1 &&
+    pageHtml.indexOf('id="mirror"') < pageHtml.indexOf('<h2>Habit report</h2>'));
 
   console.log(`\nAll ${passed} checks passed.`);
 })().catch((err) => { console.error(err.message || err); process.exit(1); });
