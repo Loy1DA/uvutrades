@@ -62,7 +62,9 @@ main { max-width: 1120px; margin: 0 auto; padding: 1.5rem 1.25rem 2.5rem; displa
 .hero-title { margin: 0 0 .8rem; font-size: 2.7rem; line-height: 1.06; letter-spacing: -.01em; }
 .hero-sub { color: var(--muted); font-size: 1.02rem; line-height: 1.55; max-width: 540px; margin: 0 0 1.2rem; }
 .hero-ctas { display: flex; gap: .7rem; flex-wrap: wrap; align-items: center; }
-.hero-script { margin: 1.1rem 0 0; font-family: "Segoe Script", "Brush Script MT", cursive; font-size: 1.15rem; color: var(--pink); opacity: .85; }
+.hero-script { margin: 1.1rem 0 0; font-family: "Segoe Script", "Brush Script MT", cursive; font-size: 1.65rem; font-weight: 700; }
+.hero-script .hs-orange { color: #ff7a00; text-shadow: 0 0 16px rgba(255, 122, 0, .55); }
+.hero-script .hs-green { color: #14f195; text-shadow: 0 0 16px rgba(20, 241, 149, .5); }
 .hero-card { position: relative; background: linear-gradient(180deg, var(--card2), var(--card)); border: 1px solid var(--line); border-radius: 16px; padding: 1.2rem 1.3rem; box-shadow: 0 18px 50px rgba(0, 0, 0, .45); }
 .hero-card::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; border-radius: 16px 16px 0 0; background: var(--sunset); }
 .hero-score { display: flex; gap: 1.1rem; align-items: center; }
