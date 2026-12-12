@@ -11,7 +11,9 @@ const { createWalletClient } = require('../mirror/client');
 const { isSolanaAddress } = require('../mirror/address');
 
 const OUT = path.join(__dirname, '..', 'wallet-mirror', 'live');
-const W1 = '4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9';
+// Wallet under test: set WALLET_UNDER_TEST to a real address for a live run.
+// The fallback is a synthetic stand-in (not a real wallet) — never hardcode a real one.
+const W1 = process.env.WALLET_UNDER_TEST || 'Wa11etW1Wa11etW1Wa11etW1Wa11etW1Wa11etW1Wa1';
 const client = createWalletClient();
 if (!client.available) { console.log(`unavailable: ${client.unavailableReason}`); process.exit(1); }
 const calls = [];

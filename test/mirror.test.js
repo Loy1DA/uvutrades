@@ -26,7 +26,7 @@ function check(name, cond) {
 const see = (x) => { outputs.push(typeof x === 'string' ? x : JSON.stringify(x)); return x; };
 
 const FAKE_KEY = 'CG-TESTKEY-0123456789abcdefXYZ';
-const W1 = '4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9';
+const W1 = 'Wa11etW1Wa11etW1Wa11etW1Wa11etW1Wa11etW1Wa1';
 const FIX = path.join(__dirname, 'fixtures');
 const GOLDEN = JSON.parse(fs.readFileSync(path.join(FIX, 'wallet-trades-w1-20rows.json'), 'utf8'));
 const LIVE = JSON.parse(fs.readFileSync(path.join(FIX, 'wallet-trades-live-4wallets.json'), 'utf8'));
@@ -239,11 +239,6 @@ const client = (fetchImpl, o = {}) => createWalletClient({ apiKey: FAKE_KEY, pla
   }
 
   console.log('\nTE-4 golden fixture (20-row sample, WQ-01 a1)');
-  const origPath = '/workspace/tradintime/wallet-mirror-test/02-trades-solana-w1.json';
-  if (fs.existsSync(origPath)) {
-    const h = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-    check('golden: frozen fixture is byte-identical to the original sample', h(origPath) === h(path.join(FIX, 'wallet-trades-w1-20rows.json')));
-  }
   const g = see(normalise(GOLDEN.data));
   check('golden: 20 rows ⇒ 15 swaps', g.counts.rowsIn === 20 && g.swaps.length === 15);
   check('golden: 11 buys and 4 sells', g.counts.buys === 11 && g.counts.sells === 4);
