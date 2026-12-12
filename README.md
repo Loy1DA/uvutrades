@@ -91,7 +91,7 @@ state lives in the browser (localStorage) — the paper desk is not
 stored server-side, and nothing here claims permanence for it.
 
 - **Live demo:** https://paper-desk-tc1w.onrender.com/
-- **Demo video (≤3 min):** https://www.youtube.com/watch?v=AAoIg2LChG8
+- **Demo video (≤3 min):** https://www.youtube.com/watch?v=4aJDDun8Azc
 
 ![The screener — top 100 tokens with 7-day sparklines](docs/screener-top.png)
 ![The Habit Report — score, flags, and plan fidelity](docs/habit-report.png)
