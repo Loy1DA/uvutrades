@@ -14,6 +14,11 @@
  * get(address, {signal}) → Promise<{analysis, meta}> (§11.4), or rejects with
  *   MirrorError (no row read: PLAN_UNAVAILABLE / RATE_LIMITED / UPSTREAM_ERROR)
  *   or CancelledError (caller aborted, or the proof was cleared).
+ *
+ * Failover layer (2026-12-12): an optional fallbackClient (Helius) is
+ * walked only when the CoinGecko walk ends in ERROR — no rows read.
+ * PARTIAL CoinGecko results are never re-walked on the fallback. The
+ * winning walk's source is named in meta.source.
  */
 const { LOCKED, OPEN } = require('./config');
 const { MirrorError } = require('./errors');
@@ -26,12 +31,12 @@ class CancelledError extends Error {
   constructor() { super('cancelled'); this.name = 'CancelledError'; }
 }
 
-function createMirrorService({ client, now = () => Date.now(), cacheMs = LOCKED.MIRROR_CACHE_SECONDS * 1000, cacheFailed = OPEN.MIRROR_CACHE_FAILED } = {}) {
+function createMirrorService({ client, fallbackClient = null, now = () => Date.now(), cacheMs = LOCKED.MIRROR_CACHE_SECONDS * 1000, cacheFailed = OPEN.MIRROR_CACHE_FAILED } = {}) {
   const cache = new Map();    // address → { at, outcome: {body}|{error} }
   const inflight = new Map(); // address → { promise, ctrl, waiters, progress }
 
   /** §11.4 meta + analysis from one finished walk. */
-  function build(f) {
+  function build(f, source = 'CoinGecko') {
     const n = normalise(f.rows, { capBoundaryTx: f.state === 'PARTIAL' ? f.boundaryTx : null });
     const a = analyse(n.swaps);
     const skipped = {};
@@ -58,24 +63,40 @@ function createMirrorService({ client, now = () => Date.now(), cacheMs = LOCKED.
       [M.refreshAvailableInSeconds]: null,
       [M.cacheReason]: null,
       [M.fetchedAt]: new Date(now()).toISOString(),
+      [M.source]: source,
     };
     return { analysis: analysisBody(a), meta };
+  }
+
+  async function walkWith(which, address, ctrl, progress) {
+    return fetchWindow(which, address, {
+      now: now(), signal: ctrl.signal,
+      onProgress: (p) => { progress.pages = p.pages; progress.rows = p.rows; },
+    });
   }
 
   async function walk(address, ctrl, progress) {
     let f;
     try {
-      f = await fetchWindow(client, address, {
-        now: now(), signal: ctrl.signal,
-        onProgress: (p) => { progress.pages = p.pages; progress.rows = p.rows; },
-      });
+      f = await walkWith(client, address, ctrl, progress);
     } catch (_e) {
       return { error: new MirrorError('UPSTREAM_ERROR', 'internal error') }; // never surface a raw error
     }
     if (f.state === 'ABORTED' || ctrl.signal.aborted) return { cancelled: true };
+    // Failover (free-feed layer): only a walk that read NOTHING (ERROR)
+    // retries on the fallback client. A PARTIAL CoinGecko report is a
+    // real report — its rows were read and its honesty labels apply —
+    // so it is never discarded for a second source's version.
+    let source = 'CoinGecko';
+    if (f.state === 'ERROR' && fallbackClient && fallbackClient.available) {
+      let f2 = null;
+      try { f2 = await walkWith(fallbackClient, address, ctrl, progress); } catch (_e) { f2 = null; }
+      if (f2 && f2.state !== 'ABORTED' && f2.state !== 'ERROR') { f = f2; source = 'Helius'; }
+      if (ctrl.signal.aborted) return { cancelled: true };
+    }
     if (f.state === 'ERROR') return { error: MirrorError.from(f.error) };
     try {
-      return { body: build(f), cacheable: f.reasonCode !== REASON.PAGE_FAILED };
+      return { body: build(f, source), cacheable: f.reasonCode !== REASON.PAGE_FAILED };
     } catch (_e) {
       return { error: new MirrorError('UPSTREAM_ERROR', 'internal error') };
     }

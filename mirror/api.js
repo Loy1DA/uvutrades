@@ -21,12 +21,15 @@ const COOKIE = 'mirror_proof'; // §11.7
 /** Top-level body keys. */
 const BODY = Object.freeze({ analysis: 'analysis', meta: 'meta', error: 'error' });
 
-/** §11.4 `meta` field names. */
+/** §11.4 `meta` field names. `source` joined the contract with the
+ * free-feed failover layer (2026-12-12): every report names the feed its
+ * swap history came from ('CoinGecko' primary, 'Helius' fallback). */
 const META = Object.freeze({
   state: 'state', reason: 'reason', error: 'error', window: 'window', range: 'range', cap: 'cap',
   rowCount: 'rowCount', pages: 'pages', swapCount: 'swapCount', counts: 'counts', skipped: 'skipped',
   coverage: 'coverage', cached: 'cached', cacheAgeSeconds: 'cacheAgeSeconds',
   refreshAvailableInSeconds: 'refreshAvailableInSeconds', cacheReason: 'cacheReason', fetchedAt: 'fetchedAt',
+  source: 'source',
 });
 
 /** §11.5 meta.state values and meta.reason.code values (the only combinations). */

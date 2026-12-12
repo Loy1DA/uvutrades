@@ -437,7 +437,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
   // ======================= §11 contract shapes (one per state) =======================
   console.log('\n§11 contract: report body per state, error taxonomy, cache policy, progress, cancel');
   const iso = (x) => typeof x === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z$/.test(x);
-  const META_KEYS = 'state,reason,error,window,range,cap,rowCount,pages,swapCount,counts,skipped,coverage,cached,cacheAgeSeconds,refreshAvailableInSeconds,cacheReason,fetchedAt'.split(',');
+  const META_KEYS = 'state,reason,error,window,range,cap,rowCount,pages,swapCount,counts,skipped,coverage,cached,cacheAgeSeconds,refreshAvailableInSeconds,cacheReason,fetchedAt,source'.split(',');
   const SKIP_KEYS = 'duplicateRows,anomalousRows,cashLikeSwaps,mixedKindTx,brokenChainTx,capBoundaryTx,sellsNoBuy,sellsNoTrackedBuy,sellExcessParts,text'.split(',');
   const isInt = Number.isInteger;
   /** Every §11.4 shape and invariant; returns the list of broken rules. */
@@ -457,6 +457,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     need('coverage', isInt(m.coverage.flagTypesRun) && isInt(m.coverage.flagTypesTotal) && typeof m.coverage.line === 'string' && Array.isArray(m.coverage.run) && m.coverage.off.every((o) => Object.keys(o).sort().join() === 'reason,status,type,wq' && o.status === 'not available on wallet data'));
     need('coverage line', m.coverage.line === 'checks run: 5 of 10 flag types' && m.coverage.run.length === 5 && m.coverage.off.length === 5);
     need('fetchedAt', /\.\d{3}Z$/.test(m.fetchedAt));
+    need('source (failover layer: every report names its feed)', m.source === 'CoinGecko' || m.source === 'Helius');
     need('cached nulls', typeof m.cached === 'boolean' && (m.cached ? isInt(m.cacheAgeSeconds) && isInt(m.refreshAvailableInSeconds) && typeof m.cacheReason === 'string' : m.cacheAgeSeconds === null && m.refreshAvailableInSeconds === null && m.cacheReason === null));
     // §11.4 invariants 1-6
     const code = m.reason && m.reason.code;

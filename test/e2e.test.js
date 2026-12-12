@@ -589,7 +589,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check('pattern line quotes both average holds',
     g4('log-patterns').textContent.includes('average win held 15 min') && g4('log-patterns').textContent.includes('average loss held 5.5 h'));
 
-  // ---- 7d sparklines + colspan 8 + habit report (fresh account) ----
+  // ---- 7d sparklines + colspan 9 + habit report (fresh account) ----
   const t5 = buildContext();
   const g5 = t5.getEl, run5 = t5.run;
   let riserPrice = 100;
@@ -623,15 +623,15 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     ? { ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [] }) }
     : { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) });
   await run5('loadMarkets()');
-  check('no-data row uses colspan 8', g5('screener-body').innerHTML.includes('colspan="8"') && g5('screener-body').innerHTML.includes('No tokens returned'));
+  check('no-data row uses colspan 9', g5('screener-body').innerHTML.includes('colspan="9"') && g5('screener-body').innerHTML.includes('No tokens returned'));
   t5.setFetch(async () => { throw new Error('network down'); });
   await run5('loadMarkets()');
-  check('error row uses colspan 8', g5('screener-body').innerHTML.includes('colspan="8"') && g5('screener-body').innerHTML.includes('failed to load'));
+  check('error row uses colspan 9', g5('screener-body').innerHTML.includes('colspan="9"') && g5('screener-body').innerHTML.includes('failed to load'));
   t5.setFetch(t5Fetch);
   await run5('loadMarkets()');
   const search5 = g5('token-search');
   search5.value = 'zzz-no-match'; search5._handlers.input();
-  check('empty-search row uses colspan 8', g5('screener-body').innerHTML.includes('colspan="8"') && g5('screener-body').innerHTML.includes('No tokens match your search'));
+  check('empty-search row uses colspan 9', g5('screener-body').innerHTML.includes('colspan="9"') && g5('screener-body').innerHTML.includes('No tokens match your search'));
   search5.value = ''; search5._handlers.input();
 
   // (d) habit report empty state on a fresh account
@@ -2332,6 +2332,34 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     appJs.includes('`Realized P&L (${fees}): ${mirrorMoney(r.realized && r.realized.usd)}`') &&
     appJs.includes('Counted from closes in this window whose buys are in the window too. Sells of holdings bought before the window are left out, and open positions are never marked.') &&
     appJs.indexOf('Realized P&L (${fees})') < appJs.indexOf('What each habit cost you'));
+
+  // ---- free-feed failover layer: liquidity column, fallback attribution, stale board ----
+  {
+    const tf = buildContext();
+    const gf = tf.getEl;
+    const liqCoin = { ...coin('solana', 'Solana', 'sol', 150, 2), liquidity_usd: 250_000_000 };
+    const dryCoin = coin('steady-token', 'Steady Token', 'std', 50, 1); // no liquidity_usd — renders '—'
+    tf.setFetch(async (url) => url.includes('/api/cooking')
+      ? { ok: true, json: async () => ({ stubbed: false, quiet: false, stale: true, source: 'CoinGecko trending (test)', fetchedAt: new Date(Date.now() - 3600_000).toISOString(), specials: [{ kind: 'coin', coinId: 'solana', name: 'The Solana Plate', sentence: 'Solana is on the most-searched list.', freshness: 'On the grill', change24hPct: 2.1 }] }) }
+      : { ok: true, json: async () => ({ stubbed: false, fallback: true, source: 'DexScreener + DeFiLlama (CoinGecko unreachable)', fetchedAt: new Date().toISOString(), markets: [liqCoin, dryCoin], benchmarkBtcChange24h: 1.5 }) });
+    await tick(); // let the boot loadMarkets settle so the loading guard is free
+    await tf.run('loadMarkets()');
+    await tick();
+    check('failover: the liquidity column renders the DexScreener pair liquidity', gf('screener-body').innerHTML.includes('$250M'));
+    check('failover: a row with no liquidity data shows —, never an invented number', gf('screener-body').innerHTML.includes('Steady Token') && gf('screener-body').innerHTML.includes('—'));
+    check('failover: the data-source line names the fallback feeds', gf('data-source').textContent.includes('DexScreener'));
+    check('failover: attribution switches to the fallback source (CoinGecko is not credited for data it did not serve)',
+      gf('markets-attribution').innerHTML.includes('DexScreener') && gf('markets-attribution').innerHTML.includes('CoinGecko was unreachable'));
+    await tf.run('loadCooking()');
+    await tick();
+    check("failover: a stale What's Cooking board is labelled STALE with the last good reading's time",
+      gf('cooking-source').textContent.includes('STALE') && gf('cooking-source').textContent.includes('last good reading from'));
+    tf.setFetch(async () => ({ ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [liqCoin] }) }));
+    await tf.run('loadMarkets()');
+    await tick();
+    check('failover: when CoinGecko recovers, attribution returns to CoinGecko',
+      gf('markets-attribution').innerHTML.includes('Market data provided by') && gf('markets-attribution').innerHTML.includes('CoinGecko API'));
+  }
 
   console.log(`\nAll ${passed} checks passed.`);
 })().catch((err) => { console.error(err.message || err); process.exit(1); });
