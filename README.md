@@ -311,7 +311,7 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 ## Testing
 
-**756 checks, all passing**, in five zero-dependency suites:
+**756 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
@@ -339,7 +339,7 @@ mirror/            Wallet Mirror, server-side: reconstruction, engine, proof rec
 public/index.html  single-page app shell
 public/app.js      screener, What's Cooking, paper account (localStorage), decision log, habit engine, wallet connect
 public/styles.css  styling
-test/              the five suites above (e2e, calibration, mirror, mirror-engine, mirror-proof, feeds)
+test/              the six suites above (e2e, calibration, mirror, mirror-engine, mirror-proof, feeds)
 docs/              data-providers.md (source order + honesty rules), calibration baseline, screenshots
 .env.example       environment template (copy to .env)
 BUILD-PLAN.md      what remains to reach the demo deadline
