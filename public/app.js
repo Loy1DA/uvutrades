@@ -1179,6 +1179,132 @@ function pointsOfFlag(flag) {
   return t ? t.deduction : OTHER_FLAG_DEDUCTION;
 }
 
+// ---------------- habit credits (the good side of the report) ----------------
+// The flags' mirror image: five good habits the engine can see in the
+// same entries, each instance worth +1 point toward the Habit Score.
+// Caps keep the recovery earned rather than farmed — at most +5 per
+// habit in the window, at most +25 in total — and deductions are
+// untouched: good trading wins points back, it does not rewrite the
+// record. Every credit carries its evidence, the measured numbers
+// that earned it, exactly like a flag carries its own.
+const CREDIT_TYPES = ['Followed the plan', 'Cut it clean', 'Took profit at target', 'Steady sizing', 'Walked away'];
+const CREDIT_POINTS_PER_TYPE_CAP = 5;
+const CREDIT_POINTS_TOTAL_CAP = 25;
+const PLAN_TOL = 0.005; // the plan verdict's own slack: half a percent, exclusive
+const STEADY_BAND = 0.25; // within ±25% of your typical size counts as steady
+const STEADY_MIN_PRIORS = 3; // a "typical size" needs a few trades behind it
+const WALK_AWAY_MIN_STREAK = 2; // consecutive losing closes before a pause counts
+const WALK_AWAY_GAP_MS = 4 * 60 * 60 * 1000; // 4 hours — eight times the 30-minute revenge window
+
+// A close's P&L as a fraction of what the sold part cost: proceeds are
+// cost + P&L, so the fraction is pnl / (sizeUsd - pnl). Null when the
+// close carries no usable cost basis to judge against.
+function closePnlFrac(e) {
+  const cost = (e.sizeUsd || 0) - (e.pnl || 0);
+  return cost > 0 && typeof e.pnl === 'number' ? e.pnl / cost : null;
+}
+
+const pct1 = (frac) => `${(Math.abs(frac) * 100).toFixed(1)}%`;
+const round2 = (n) => (n == null || !Number.isFinite(n) ? null : Math.round(n * 100) / 100);
+const pct2 = (frac) => (frac == null || !Number.isFinite(frac) ? null : Math.round(frac * 10000) / 100);
+
+// Every credit instance in a slice of entries, oldest first. Pure
+// over the entries — the report scores its window slice with it, You
+// vs You scores both of its slices with it, and the Wallet Mirror runs
+// it over wallet entries (where the plan credits simply never fire:
+// wallet trades carry no plan). An instance is {type, ts, entry,
+// evidence, data} — evidence is the paper report's prose; data is the
+// raw numbers behind it, for the Mirror's receipts.
+function creditsFor(entries) {
+  const out = [];
+  const priorSizes = [];
+  let lastClosePnl = null;
+  let lossStreak = 0;
+  let streakEndTs = null;
+  for (const e of entries) {
+    if (e.type === 'close') {
+      const frac = closePnlFrac(e);
+      const planData = {
+        pnlUsd: round2(e.pnl), pnlPct: pct2(frac),
+        targetPct: pct2(e.exitTarget != null ? e.exitTarget : null),
+        stopPct: pct2(e.exitStop != null ? e.exitStop : null),
+      };
+      // The engine's own exit verdict, read the good way: the exit
+      // landed where the plan said exits land.
+      if (e.planVerdict === 'on plan') {
+        out.push({ type: 'Followed the plan', ts: e.ts, entry: e,
+          evidence: `${e.symbol.toUpperCase()} exit landed on plan (${fmtUsd(e.pnl)} on a ${exitPlanText(e.exitTarget, e.exitStop)} plan)`,
+          data: planData });
+      }
+      // A loss the plan budgeted for: out at or inside the stop,
+      // never through it (the verdict's half-percent slack included).
+      if (e.pnl < 0 && e.exitStop != null && frac != null && frac >= e.exitStop - PLAN_TOL) {
+        out.push({ type: 'Cut it clean', ts: e.ts, entry: e,
+          evidence: `${e.symbol.toUpperCase()} loss held to ${pct1(frac)} against a ${pct1(e.exitStop)} stop (${fmtUsd(e.pnl)}) — it hurt, it didn't wreck`,
+          data: planData });
+      }
+      // A win taken where the plan said to take it: at the target,
+      // or past it (the plan named the level; the exit reached it).
+      if (e.pnl > 0 && e.exitTarget != null && frac != null && frac >= e.exitTarget - PLAN_TOL) {
+        out.push({ type: 'Took profit at target', ts: e.ts, entry: e,
+          evidence: `${e.symbol.toUpperCase()} exit at +${pct1(frac)} against a ${pct1(e.exitTarget)} target (${fmtUsd(e.pnl)})`,
+          data: planData });
+      }
+      if (e.pnl < 0) { lossStreak++; streakEndTs = e.ts; }
+      else if (e.pnl > 0) { lossStreak = 0; streakEndTs = null; }
+      lastClosePnl = e.pnl;
+      continue;
+    }
+    if (e.type !== 'open') continue;
+    // Walked away: after a losing streak, the next trade came only
+    // after a real pause — hours, not the revenge flag's minutes.
+    if (lossStreak >= WALK_AWAY_MIN_STREAK && streakEndTs != null && e.ts - streakEndTs >= WALK_AWAY_GAP_MS) {
+      const gap = e.ts - streakEndTs;
+      out.push({ type: 'Walked away', ts: e.ts, entry: e,
+        evidence: `after ${lossStreak} losses in a row, you stayed out ${fmtHold(gap)} before trading again`,
+        data: { gapMinutes: Math.round(gap / 60000), lossStreak } });
+      lossStreak = 0;
+      streakEndTs = null;
+    }
+    // Steady sizing: in line with your own typical trade. Never
+    // alongside a sizing-up flag — that is the same moment read the
+    // other way, and a trade cannot be both.
+    if (priorSizes.length >= STEADY_MIN_PRIORS && e.sizeUsd > 0) {
+      const sorted = priorSizes.slice().sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)];
+      const sizedUp = (e.flags || []).some((f) => f.includes('Sizing up'));
+      if (median > 0 && Math.abs(e.sizeUsd - median) <= STEADY_BAND * median && !sizedUp) {
+        out.push({ type: 'Steady sizing', ts: e.ts, entry: e,
+          evidence: `${fmtUsd(e.sizeUsd)} trade, in line with your typical ${fmtUsd(median)}${lastClosePnl != null && lastClosePnl < 0 ? ' — and no size-up after the last loss' : ''}`,
+          data: { sizeUsd: round2(e.sizeUsd), typicalUsd: round2(median) } });
+      }
+    }
+    priorSizes.push(e.sizeUsd);
+  }
+  return out;
+}
+
+// Instances → the report's per-type credit lines: the count, the
+// points they earn (1 each, up to the per-type cap), the total points
+// (capped), and the newest instance's evidence standing for the type.
+function summarizeCredits(instances) {
+  const byType = new Map();
+  for (const c of instances) {
+    const cur = byType.get(c.type) || { type: c.type, count: 0, points: 0, evidence: c.evidence };
+    cur.count++;
+    cur.evidence = c.evidence;
+    byType.set(c.type, cur);
+  }
+  let raw = 0;
+  const credits = CREDIT_TYPES.filter((t) => byType.get(t)).map((t) => {
+    const c = byType.get(t);
+    c.points = Math.min(c.count, CREDIT_POINTS_PER_TYPE_CAP);
+    raw += c.points;
+    return c;
+  });
+  return { credits, points: Math.min(raw, CREDIT_POINTS_TOTAL_CAP) };
+}
+
 // The entries a slice of opens "owns": those opens, plus every close at
 // or after the slice's first open (and before endTs, when given). Close
 // flags and patterns are judged inside the same span, so a slice's
@@ -1194,7 +1320,10 @@ function sliceEntries(opensSlice, endTs) {
 
 // Habit Score over one slice of history: 100 minus published deductions
 // — every flag instance at its weight (the oversized rule at its scaled
-// weight), each pattern at most once. Null below the minimum sample.
+// weight), each pattern at most once — plus the points the slice's good
+// habits earn back (capped per habit and in total), floored at 0 and
+// capped at 100. A bad grade can be repaired by trading well; it just
+// has to be earned. Null below the minimum sample.
 function scoreFor(entries, openCount) {
   if (openCount < SCORE_MIN_TRADES) return null;
   const byType = new Map();
@@ -1220,8 +1349,10 @@ function scoreFor(entries, openCount) {
       deductions.push({ type: label, count: 1, points: PATTERN_DEDUCTIONS.find((p) => p.label === label).deduction });
     }
   }
-  const total = deductions.reduce((s, d) => s + d.points, 0);
-  return { value: Math.max(0, 100 - total), deductions };
+  const deductionPoints = deductions.reduce((s, d) => s + d.points, 0);
+  const creditSummary = summarizeCredits(creditsFor(entries));
+  const value = Math.max(0, Math.min(100, 100 - deductionPoints + creditSummary.points));
+  return { value, deductions, credits: creditSummary.credits, creditPoints: creditSummary.points, deductionPoints };
 }
 
 // Reason category of an open, shared by the trade-mix line and the
@@ -1339,7 +1470,8 @@ function habitReport() {
   const pace = paceSentence(windowEntries);
 
   // Habit Score: rolling, over the window only — a grade the trader can
-  // always win back from where they stand. Deductions printed in full.
+  // always win back from where they stand. Deductions and credits both
+  // printed in full.
   const score = scoreFor(windowEntries, windowOpens.length);
   if (score) score.windowOpens = windowOpens.length;
 
@@ -1485,6 +1617,12 @@ function reportToText() {
   if (r.score && r.score.deductions.length) {
     lines.push('Deductions: ' + r.score.deductions.map((d) => `${d.type} ×${d.count} — −${d.points}`).join('; '));
   }
+  if (r.score) {
+    lines.push(r.score.credits.length
+      ? 'Credits earned: ' + r.score.credits.map((c) => `${c.type} ×${c.count} — +${c.points}`).join('; ')
+      : 'Credits earned: none yet');
+    for (const c of r.score.credits) lines.push(`✓ ${c.type}: ${c.evidence}`);
+  }
   if (r.uvu) {
     lines.push(`You vs You: last ${r.uvu.recentCount} opens scored ${r.uvu.recent} vs ${r.uvu.prior} for the ${r.uvu.priorCount} before (${r.uvu.delta >= 0 ? '+' : ''}${r.uvu.delta})`);
   }
@@ -1541,6 +1679,13 @@ function renderReport() {
       (r.score.deductions.length
         ? `<p class="muted small">Deductions: ${r.score.deductions.map((d) => `${esc(d.type)} ×${d.count} — −${d.points}`).join(' · ')}</p>`
         : '<p class="muted small">Deductions: none — a clean sheet.</p>');
+  const creditsHtml = r.score == null
+    ? ''
+    : r.score.credits.length
+      ? `<div class="report-credits"><p class="small"><strong class="pos">What's working</strong></p>` +
+        r.score.credits.map((c) => `<p class="small"><span class="pos">✓ ${esc(c.type)} ×${c.count} — +${c.points}</span><br><span class="muted">${esc(c.evidence)}</span></p>`).join('') +
+        `<p class="muted small">Credits earned: +${r.score.creditPoints} — good habits win points back (up to +${CREDIT_POINTS_PER_TYPE_CAP} per habit, +${CREDIT_POINTS_TOTAL_CAP} in all, inside this window).</p></div>`
+      : '<p class="muted small">What\'s working: no credits yet — followed plans, clean cuts and steady sizing earn points back.</p>';
   const uvuHtml = r.uvu
     ? `<p><strong>You vs You:</strong> last ${r.uvu.recentCount} opens <strong>${r.uvu.recent}</strong> · the ${r.uvu.priorCount} before <strong>${r.uvu.prior}</strong> · <strong class="${r.uvu.delta >= 0 ? 'pos' : 'neg'}">${r.uvu.delta >= 0 ? '+' : ''}${r.uvu.delta}</strong></p>`
     : '';
@@ -1569,6 +1714,7 @@ function renderReport() {
       <div class="stat"><span class="label">Payoff ratio</span><strong>${r.payoffRatio == null ? '—' : r.payoffRatio.toFixed(2)}</strong></div>
     </div>
     ${scoreHtml}
+    ${creditsHtml}
     ${uvuHtml}
     <p>${flagsLine}</p>
     <p class="muted small">Clean trades: ${r.cleanTrades} of ${r.trades}</p>
@@ -2151,7 +2297,7 @@ document.getElementById('reset-btn').addEventListener('click', () => {
 // ---------------- sample history ----------------
 // A scripted week of paper trading (24 opens, 17 closes) so a
 // first-time visitor can see a full Habit Report — score, deductions,
-// You vs You, patterns — without making two dozen trades first. It is
+// credits, You vs You, patterns — without making two dozen trades first. It is
 // built by REPLAYING the script through the same flag engine and the
 // same state mutations a real confirm performs (computeOpenFlags /
 // computeCloseFlags / planVerdictFor, cash and lots and last-close
@@ -2689,6 +2835,25 @@ function mirrorProofLine(sig) {
   return wrap;
 }
 
+// One Mirror credit receipt as a sentence, built from the raw numbers
+// the analysis ships (the wire carries numbers, never prose).
+function mirrorCreditText(type, rc) {
+  if (type === 'Steady sizing' && rc.sizeUsd != null && rc.typicalUsd != null) {
+    return `Sized ${mirrorMoney(rc.sizeUsd)} — in line with this wallet's typical ${mirrorMoney(rc.typicalUsd)} trade.`;
+  }
+  if (type === 'Walked away' && rc.gapMinutes != null && rc.lossStreak != null) {
+    return `After ${rc.lossStreak} losses in a row, the next buy came ${fmtHold(rc.gapMinutes * 60000)} later.`;
+  }
+  if (type === 'Followed the plan') return `Exit landed on plan (${mirrorMoney(rc.pnlUsd)}).`;
+  if (type === 'Cut it clean' && rc.pnlPct != null && rc.stopPct != null) {
+    return `Loss held to ${Math.abs(rc.pnlPct).toFixed(1)}% against a ${Math.abs(rc.stopPct).toFixed(1)}% stop (${mirrorMoney(rc.pnlUsd)}).`;
+  }
+  if (type === 'Took profit at target' && rc.pnlPct != null && rc.targetPct != null) {
+    return `Exit at +${Number(rc.pnlPct).toFixed(1)}% against a ${Number(rc.targetPct).toFixed(1)}% target (${mirrorMoney(rc.pnlUsd)}).`;
+  }
+  return type;
+}
+
 function renderMirror(j) {
   mirrorResults.replaceChildren();
   const m = (j && j.meta) || {};
@@ -2759,6 +2924,29 @@ function renderMirror(j) {
     mirrorResults.appendChild(mirrorEl('p', 'muted', 'No habit flags fired on this window — clean trading.'));
   }
 
+  // The good side, recognition only — the Mirror never scores, so a
+  // credit here is a named habit with its receipts, not points.
+  const creditTypes = (r.credits || []).filter((c) => c.count > 0);
+  if (creditTypes.length) {
+    const head = mirrorEl('p', null, 'What\'s working — good habits');
+    head.style.fontWeight = '600';
+    mirrorResults.appendChild(head);
+    for (const c of creditTypes) {
+      const box = mirrorEl('div', 'mirror-flag');
+      const h = mirrorEl('div', 'head');
+      h.appendChild(mirrorEl('strong', null, c.type));
+      h.appendChild(mirrorEl('span', 'pos', `×${c.count}`));
+      box.appendChild(h);
+      const receipts = c.receipts || [];
+      for (const rc of receipts.slice(0, 5)) {
+        box.appendChild(mirrorEl('p', null, mirrorCreditText(c.type, rc)));
+        if (rc.swapId) box.appendChild(mirrorProofLine(rc.swapId));
+      }
+      if (receipts.length > 5) box.appendChild(mirrorEl('p', 'muted small', `…and ${receipts.length - 5} more like this.`));
+      mirrorResults.appendChild(box);
+    }
+  }
+
   const cc = a.costColumn;
   if (cc && Array.isArray(cc.rows)) {
     const rows = cc.rows.filter((row) => row.trades > 0);
@@ -2781,7 +2969,7 @@ function renderMirror(j) {
   }
 
   if (m.skipped && m.skipped.text) mirrorResults.appendChild(mirrorEl('p', 'muted small', m.skipped.text));
-  if (m.coverage && m.coverage.line) mirrorResults.appendChild(mirrorEl('p', 'muted small', `Checks: ${m.coverage.line}. The Mirror shows flags and patterns, not a score — and it can't judge plan fidelity, because wallet trades carry no typed plan.`));
+  if (m.coverage && m.coverage.line) mirrorResults.appendChild(mirrorEl('p', 'muted small', `Checks: ${m.coverage.line}. The Mirror shows flags, good-habit credits and patterns, not a score — and it can't judge plan fidelity, because wallet trades carry no typed plan.`));
   if (m.cached) mirrorResults.appendChild(mirrorEl('p', 'muted small', `This report was generated ${m.cacheAgeSeconds != null ? m.cacheAgeSeconds : '?'}s ago and is cached briefly — a fresh read unlocks in ${m.refreshAvailableInSeconds != null ? m.refreshAvailableInSeconds : '?'}s.`));
 }
 

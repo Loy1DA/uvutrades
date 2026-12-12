@@ -160,6 +160,24 @@ function reportFor(entries, realized, cfg, opens) {
     }
   }
   const flagsByType = r.flagsByType.map((f) => ({ type: f.type, count: f.count, receipts: receipts.get(f.type) || [] }));
+  // Good-habit credits — recognition only, never scored (WQ-10): the
+  // paper engine's own credit detections over the same entries, grouped
+  // by type with receipts like the flags above. No points are attached:
+  // on the paper desk credits move the Habit Score; here they are only
+  // named. The plan credits never fire — wallet trades carry no plan —
+  // and the two that can run (steady sizing, walked away) run as-is.
+  const creditReceipts = new Map();
+  for (const inst of pe.get('creditsFor')(entries)) {
+    const e = inst.entry;
+    if (!creditReceipts.has(inst.type)) creditReceipts.set(inst.type, []);
+    creditReceipts.get(inst.type).push({
+      swapId: e.swapId, ts: inst.ts, mint: e.name, mintShort: e.symbol,
+      side: e.type === 'open' ? 'buy' : 'sell', ...inst.data,
+    });
+  }
+  const credits = pe.get('CREDIT_TYPES')
+    .filter((t) => creditReceipts.has(t))
+    .map((t) => ({ type: t, count: creditReceipts.get(t).length, receipts: creditReceipts.get(t) }));
   const out = {
     label: 'wallet',
     trades: r.trades,
@@ -170,6 +188,7 @@ function reportFor(entries, realized, cfg, opens) {
     payoffRatio: r.payoffRatio,
     flagsTotal: r.flagsTotal,
     flagsByType,
+    credits,
     cleanTrades: r.cleanTrades,
     cleanStreak: r.cleanStreak,
     bestStreak: r.bestStreak,

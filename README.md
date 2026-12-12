@@ -32,7 +32,12 @@ than your own usual pace). The Habit Report (below) totals it into a
 **Habit Score** out of 100 over your **last 20 opens** — older trades
 age out, so the grade can always be won back — with every deduction
 printed next to it, plus a **You vs You** delta: your recent opens
-scored against the ones right before them. P&L is displayed in full —
+scored against the ones right before them. The score runs both ways:
+five good habits — following the plan, cutting a loss clean at its
+stop, taking profit at the target, steady sizing, and walking away
+after a losing streak — earn points back (+1 each, capped at +5 per
+habit and +25 in total inside the window), printed as a "What's
+working" credits list with the same evidence standard as the flags. P&L is displayed in full —
 win rate, realized P&L, payoff ratio — and never scored: the grade
 judges decisions, not outcomes. The report also measures plan fidelity
 (how often you stated a plan, your results split by stated reason, and
@@ -219,6 +224,8 @@ This entry was built entirely during the hackathon window (from 1 Dec):
   stated reason, exit-plan verdicts, quick flips), all four patterns, and
   a **Habit Score** out of 100 over the last 20 opens, built from published
   per-flag deductions and printed with its full deduction list, plus the
+  good-habit credits that earn points back (capped +5 per habit, +25 in
+  total), printed as a "What's working" list, plus the
   You vs You delta against the previous opens — with a one-click copyable
   plain-text summary.
 - The What's Cooking panel: CoinGecko trending narratives with

@@ -202,6 +202,10 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     const r = g.report;
     check('report (golden): 11 opens, 4 closes, 2 W / 2 L, 1 flag (Sizing up after a win), 10 clean', r.trades === 11 && r.closed === 4 && r.wins === 2 && r.losses === 2 && r.flagsTotal === 1 && r.flagsByType[0].type === 'Sizing up after a win' && r.cleanTrades === 10);
     check('report: labelled "wallet"; realized labelled "before fees"; not-run stats listed with reasons', r.label === 'wallet' && r.realized.label === 'before fees' && r.notRun.length === 3);
+    check('credits: the golden wallet earns recognition — Steady sizing ×2 with raw-number receipts, no points, no score',
+      Array.isArray(r.credits) && r.credits.length === 1 && r.credits[0].type === 'Steady sizing' && r.credits[0].count === 2 &&
+      r.credits[0].receipts.every((x) => typeof x.sizeUsd === 'number' && typeof x.typicalUsd === 'number' && x.side === 'buy') &&
+      !JSON.stringify(r.credits).includes('points'));
     check('WQ-10: no score, deductions or You vs You anywhere in the Mirror output', !('score' in r) && !('uvu' in r) && !/"score"|"deductions"|"uvu"/i.test(JSON.stringify({ ...g, report: { ...r, notRun: [] } })));
     let called = 0;
     const realScoreFor = pe.get('scoreFor');
@@ -462,7 +466,11 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     need('entries oldest first', a.entries.every((e, i) => i === 0 || a.entries[i - 1].ts <= e.ts));
     need('openLots', a.openLots.every((l) => typeof l.mint === 'string' && typeof l.swapId === 'string' && isInt(l.ts) && typeof l.qty === 'string' && Object.keys(l).length === 4));
     const r = a.report;
-    need('report keys', Object.keys(r).sort().join() === 'bestStreak,cleanStreak,cleanTrades,closed,exitStyle,flagsByType,flagsTotal,flats,flipFlops,label,losses,notRun,patterns,payoffRatio,realized,trades,winRate,wins');
+    need('report keys', Object.keys(r).sort().join() === 'bestStreak,cleanStreak,cleanTrades,closed,credits,exitStyle,flagsByType,flagsTotal,flats,flipFlops,label,losses,notRun,patterns,payoffRatio,realized,trades,winRate,wins');
+    need('credits: recognition only — type/count/receipts, count = receipts.length, real swapIds, no points anywhere',
+      Array.isArray(r.credits) && r.credits.every((c) => Object.keys(c).sort().join() === 'count,receipts,type' && c.count > 0 && c.count === c.receipts.length
+        && c.receipts.every((x) => typeof x.swapId === 'string' && isInt(x.ts) && ['buy', 'sell'].includes(x.side) && a.entries.some((e) => e.swapId === x.swapId))
+        && !('points' in c) && c.receipts.every((x) => !('points' in x))));
     need('report label/realized', r.label === 'wallet' && typeof r.realized.usd === 'string' && r.realized.label === 'before fees' && typeof r.realized.source === 'string');
     need('winRate', r.winRate === null ? r.wins + r.losses === 0 : r.winRate === (r.wins / (r.wins + r.losses)) * 100);
     need('payoffRatio', r.payoffRatio === null || typeof r.payoffRatio === 'number');

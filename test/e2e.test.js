@@ -990,6 +990,80 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check('report text contains payoff ratio, turnover and clean trades',
     text10.includes('Payoff ratio: 1.88') && text10.includes('Turnover: 0.7× your starting account') && text10.includes('Clean trades: 1 of 3'));
 
+  // ---- habit credits: the good side of the report (Eric, 2026-12-12) ----
+  // Five detections on the same entries the flags read; each instance
+  // is +1 point, capped +5 per habit and +25 in total; the score is
+  // 100 − deductions + credits, clamped to 0–100, both You vs You
+  // periods computed the same way. Driven directly over hand-built
+  // entries — creditsFor/scoreFor are pure over the entries they get.
+  const tC = buildContext();
+  const runC = tC.run;
+  const creditsOf = (entries) => runC(`creditsFor(${JSON.stringify(entries)})`);
+  const typesOf = (entries) => creditsOf(entries).map((c) => c.type);
+  const mkClose = (over) => Object.assign({ ts: 0, type: 'close', symbol: 'sol', name: 'Solana', sizeUsd: 1000, price: 100, pnl: 0, flags: [], exitTarget: null, exitStop: null, planVerdict: null }, over);
+  const mkOpen = (over) => Object.assign({ ts: 0, type: 'open', symbol: 'sol', name: 'Solana', sizeUsd: 500, price: 100, flags: [] }, over);
+
+  check('credits: an on-plan exit earns Followed the plan, with its evidence',
+    JSON.stringify(typesOf([mkClose({ pnl: 50, sizeUsd: 1050, exitTarget: 0.2, exitStop: -0.1, planVerdict: 'on plan' })])) === '["Followed the plan"]' &&
+    creditsOf([mkClose({ pnl: 50, sizeUsd: 1050, exitTarget: 0.2, exitStop: -0.1, planVerdict: 'on plan' })])[0].evidence.includes('landed on plan'));
+  check('credits: a loss held inside its stop earns Cut it clean (and Followed the plan)',
+    JSON.stringify(typesOf([mkClose({ pnl: -95, sizeUsd: 905, exitTarget: 0.2, exitStop: -0.1, planVerdict: 'on plan' })])) === '["Followed the plan","Cut it clean"]');
+  check('credits: a loss through the stop earns neither plan credit',
+    JSON.stringify(typesOf([mkClose({ pnl: -120, sizeUsd: 880, exitTarget: 0.2, exitStop: -0.1, planVerdict: 'through stop' })])) === '[]');
+  check('credits: a win at the target earns Took profit at target',
+    JSON.stringify(typesOf([mkClose({ pnl: 210, sizeUsd: 1210, exitTarget: 0.2, exitStop: -0.1, planVerdict: 'past target' })])) === '["Took profit at target"]');
+  check('credits: a win short of the target earns no target credit',
+    JSON.stringify(typesOf([mkClose({ pnl: 100, sizeUsd: 1100, exitTarget: 0.2, exitStop: -0.1, planVerdict: 'on plan' })])) === '["Followed the plan"]');
+  const steadyRun = [500, 520, 480, 510].map((s, i) => mkOpen({ ts: i * 3600000, sizeUsd: s }));
+  check('credits: sizing in line with your typical trade earns Steady sizing',
+    JSON.stringify(typesOf(steadyRun)) === '["Steady sizing"]' &&
+    creditsOf(steadyRun)[0].evidence.includes('typical'));
+  check('credits: a size far off the typical earns no Steady sizing',
+    JSON.stringify(typesOf([...steadyRun, mkOpen({ ts: 4 * 3600000, sizeUsd: 900 })])) === '["Steady sizing"]');
+  check('credits: a sizing-up flag on the same trade cancels its Steady sizing',
+    JSON.stringify(typesOf([500, 520, 480].map((s, i) => mkOpen({ ts: i * 3600000, sizeUsd: s }))
+      .concat([mkOpen({ ts: 3 * 3600000, sizeUsd: 505, flags: ['⚑ Sizing up after a loss — bigger'] })]))) === '[]');
+  const H = 3600000;
+  const lossPair = [mkClose({ ts: 0, pnl: -10, sizeUsd: 990 }), mkClose({ ts: 600000, pnl: -20, sizeUsd: 980 })];
+  check('credits: returning hours after a losing streak earns Walked away',
+    JSON.stringify(typesOf([...lossPair, mkOpen({ ts: 600000 + 5 * H })])) === '["Walked away"]' &&
+    creditsOf([...lossPair, mkOpen({ ts: 600000 + 5 * H })])[0].data.lossStreak === 2);
+  check('credits: returning within the hour earns no Walked away',
+    JSON.stringify(typesOf([...lossPair, mkOpen({ ts: 600000 + H })])) === '[]');
+  check('credits: per-type cap — 9 steady trades earn +5, not +9',
+    (() => { const s = runC(`summarizeCredits(creditsFor(${JSON.stringify(Array.from({ length: 12 }, (_, i) => mkOpen({ ts: i * H, sizeUsd: 500 })))}))`); return s.credits.length === 1 && s.credits[0].count === 9 && s.credits[0].points === 5 && s.points === 5; })());
+  check('credits: total cap — every habit maxed earns +25, never more',
+    (() => { const inst = []; for (const t of ['Followed the plan', 'Cut it clean', 'Took profit at target', 'Steady sizing', 'Walked away']) for (let i = 0; i < 9; i++) inst.push({ type: t, evidence: 'x' }); const s = runC(`summarizeCredits(${JSON.stringify(inst)})`); return s.points === 25 && s.credits.every((c) => c.points === 5); })());
+  const scoreEntries = [
+    mkOpen({ ts: 0, sizeUsd: 100, flags: ['⚑ Possible revenge trade — again'] }),
+    mkOpen({ ts: H, sizeUsd: 100 }), mkOpen({ ts: 2 * H, sizeUsd: 100 }),
+    mkClose({ ts: 3 * H, pnl: 50, sizeUsd: 1050, exitTarget: 0.2, exitStop: -0.1, planVerdict: 'on plan' }),
+  ];
+  check('credits: score formula is 100 − deductions + credits (100 − 6 + 1 = 95)',
+    (() => { const s = runC(`scoreFor(${JSON.stringify(scoreEntries)}, 3)`); return s.value === 95 && s.deductionPoints === 6 && s.creditPoints === 1; })());
+  check('credits: the score never climbs past 100 on credits alone',
+    (() => { const s = runC(`scoreFor(${JSON.stringify(steadyRun)}, 4)`); return s.value === 100 && s.creditPoints === 1; })());
+  check('credits: the score still floors at 0 when deductions swamp credits',
+    (() => { const bad = [0, 1, 2].map((i) => mkOpen({ ts: i * H, sizeUsd: 100, flags: Array(6).fill('⚑ Possible revenge trade — again') })); const s = runC(`scoreFor(${JSON.stringify(bad)}, 3)`); return s.value === 0; })());
+
+  // You vs You parity: the same credit must count in BOTH periods.
+  // Each slice below carries one chasing flag (−4) and earns one
+  // steady-sizing credit (+1): both periods read 97, not 96.
+  const tY = buildContext();
+  const runY = tY.run;
+  const chase = ['⚑ Chasing green — this token is already up +9.00% in 24h.'];
+  const yLog = [
+    mkOpen({ ts: 0 * H, sizeUsd: 500, flags: chase }), mkOpen({ ts: 1 * H, sizeUsd: 520 }), mkOpen({ ts: 2 * H, sizeUsd: 480 }), mkOpen({ ts: 3 * H, sizeUsd: 510 }),
+    mkOpen({ ts: 4 * H, sizeUsd: 505, flags: chase }), mkOpen({ ts: 5 * H, sizeUsd: 495 }), mkOpen({ ts: 6 * H, sizeUsd: 515 }), mkOpen({ ts: 7 * H, sizeUsd: 500 }),
+  ];
+  runY(`state.log = ${JSON.stringify(yLog)}`);
+  const uvuY = runY('habitReport().uvu');
+  check('credits: You vs You counts credits in both periods (97 vs 97, not 96)',
+    uvuY && uvuY.prior === 97 && uvuY.recent === 97 && uvuY.delta === 0);
+  check('credits: the text report prints the credits line and evidence',
+    runY('reportToText()').includes('Credits earned: Steady sizing ×5 — +5') &&
+    runY('reportToText()').includes('✓ Steady sizing:'));
+
   // ---- measurement redesign (Eric, 2026-12-03): oversized, market-relative
   // chasing, martingale, pace break, You vs You delta, plan fidelity ----
   const t11 = buildContext();
@@ -1951,11 +2025,21 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check('sample: realized P&L foots against the closes',
     Math.abs(runS('state.realized') - runS('state.log.filter((e) => e.type === "close").reduce((s, e) => s + e.pnl, 0)')) < 0.001);
   const repS = runS('habitReport()');
-  check('sample: habit score is 60 with deductions printed',
-    repS.score && repS.score.value === 60 && repS.score.deductions.length === 8 &&
-    gS('habit-report').innerHTML.includes('score-big">60<'));
-  check('sample: You vs You shows the later stretch improving (+8)',
-    repS.uvu && repS.uvu.recent === 84 && repS.uvu.prior === 76 && repS.uvu.delta === 8 &&
+  check('sample: habit score is 71 — 100 minus 40 of deductions plus 11 of credits',
+    repS.score && repS.score.value === 71 && repS.score.deductions.length === 8 &&
+    repS.score.deductionPoints === 40 && repS.score.creditPoints === 11 &&
+    gS('habit-report').innerHTML.includes('score-big">71<'));
+  check('sample: all five good habits earn credits in the window',
+    JSON.stringify(repS.score.credits.map((c) => [c.type, c.count, c.points])) === JSON.stringify([
+      ['Followed the plan', 2, 2],
+      ['Cut it clean', 1, 1],
+      ['Took profit at target', 2, 2],
+      ['Steady sizing', 9, 5],
+      ['Walked away', 1, 1],
+    ]) && gS('habit-report').innerHTML.includes("What's working") &&
+    gS('habit-report').innerHTML.includes('Steady sizing ×9 — +5'));
+  check('sample: You vs You shows the later stretch improving (+12, both periods on the two-sided formula)',
+    repS.uvu && repS.uvu.recent === 92 && repS.uvu.prior === 80 && repS.uvu.delta === 12 &&
     gS('habit-report').innerHTML.includes('You vs You:'));
   const flagCount = (label) => { const f = repS.flagsByType.find((x) => x.type === label); return f ? f.count : 0; };
   check('sample: the scripted flags all fired (revenge, chasing green, herd, top, bottom, averaging down)',
@@ -1975,7 +2059,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   // Reloading the sample over itself needs no confirm and rebuilds it.
   gS('sample-btn')._handlers.click();
   check('sample: reloading over the sample rebuilds the same history',
-    runS('state.log.length') === 41 && runS('habitReport().score.value') === 60);
+    runS('state.log.length') === 41 && runS('habitReport().score.value') === 71);
   // Reset clears the sample like any other account.
   gS('reset-btn')._handlers.click();
   check('sample: reset clears it back to a fresh $10,000 account',
