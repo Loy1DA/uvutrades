@@ -14,10 +14,16 @@
  *   CoinGecko stays PRIMARY everywhere (hackathon rule: CoinGecko data
  *   must be a core part of the product; other APIs are welcome). On a
  *   CoinGecko failure the desk falls back to DexScreener/Jupiter prices
- *   with DeFiLlama daily ranges, the Mirror can fall back to Helius
- *   (only when HELIUS_API_KEY is set), and DexScreener pair liquidity
- *   rides CoinGecko rows as a supplement. Trending has NO fallback —
- *   the last good board is served, labelled stale.
+ *   with GeckoTerminal hourly / DeFiLlama daily ranges, the Mirror can
+ *   fall back to Helius (only when HELIUS_API_KEY is set), and
+ *   DexScreener pair liquidity rides CoinGecko rows as a supplement.
+ *   Trending has NO fallback — the last good board is served, labelled
+ *   stale.
+ * - Pre-submission data upgrade (also ./feeds.js): GeckoTerminal hourly
+ *   candles at /api/candles (the Stop breach flag's price path),
+ *   RugCheck risk summaries + on-chain authorities at /api/risk, the
+ *   Pyth BTC benchmark (Hermes currently key-gated; CoinGecko serves
+ *   until it answers), and the Fear & Greed mood line at /api/mood.
  *
  * Run:  node server.js        (or: npm start)
  */
@@ -51,6 +57,12 @@ const CG_BASE = API_PLAN === 'pro'
 // each failover path can be exercised by hand; unset in production.
 const feeds = require('./feeds');
 const HELIUS_API_KEY = process.env.HELIUS_API_KEY || '';
+// Optional keys for the supplement sources (see docs/data-providers.md).
+// RugCheck works keyless without one; Pyth's Hermes currently answers
+// keyless requests with 401, so its wiring stays dormant — benchmark
+// falls back to CoinGecko — until a key is set or access reopens.
+const RUGCHECK_API_KEY = process.env.RUGCHECK_API_KEY || '';
+const PYTH_API_KEY = process.env.PYTH_API_KEY || '';
 const FORCE = new Set((process.env.UVU_FEED_FORCE || '').split(',').map((s) => s.trim()).filter(Boolean));
 
 // ---------- stub data (used ONLY when the live API fails) ----------
@@ -105,12 +117,14 @@ async function fetchMarketsPrimary({ category, perPage, ids }) {
   // screener isn't showing it.
   if (ids && ids.length) {
     const rows = await fetchMarketsPage({ ids: ids.join(','), page: 1, pageSize: Math.max(ids.length, 1) });
+    const bench = await resolveBenchmark(rows);
     return withLiquidity({
       stubbed: false,
       source: API_KEY ? `CoinGecko API (${API_PLAN} key)` : 'CoinGecko API (keyless public)',
       fetchedAt: new Date().toISOString(),
       markets: rows,
-      benchmarkBtcChange24h: await btcBenchmark(rows),
+      benchmarkBtcChange24h: bench.value,
+      benchmarkSource: bench.source,
     });
   }
   const cacheKey = `${category}|${perPage}`;
@@ -146,6 +160,9 @@ async function fetchMarketsPrimary({ category, perPage, ids }) {
     if (p.rows.length < CG_PAGE_SIZE) break; // upstream ran out of rows
   }
 
+  const bench = await resolveBenchmark(merged);
+  const benchValue = bench.value;
+  const benchSource = bench.source;
   const payload = {
     stubbed: false,
     source: API_KEY ? `CoinGecko API (${API_PLAN} key)` : 'CoinGecko API (keyless public)',
@@ -154,7 +171,10 @@ async function fetchMarketsPrimary({ category, perPage, ids }) {
     // The Bitcoin benchmark rides every payload so the client's
     // market-relative rules judge against the same Bitcoin in every
     // view — including the Solana-ecosystem list, which has no BTC.
-    benchmarkBtcChange24h: await btcBenchmark(merged),
+    // benchmarkSource names where the number came from (Pyth when the
+    // oracle answers, else CoinGecko) and the flag text prints it.
+    benchmarkBtcChange24h: benchValue,
+    benchmarkSource: benchSource,
   };
   await withLiquidity(payload);
   cache = { at: Date.now(), key: cacheKey, payload };
@@ -173,13 +193,15 @@ async function fetchMarketsFallback({ category, perPage, ids }) {
     return { ...fbCache.payload, cached: true };
   }
   const rows = await feeds.buildFallbackMarkets({ ids: ids && ids.length ? ids : null });
+  const pythBench = await pythBenchmark();
   const payload = {
     stubbed: false,
     fallback: true,
     source: 'DexScreener + DeFiLlama (CoinGecko unreachable)',
     fetchedAt: new Date().toISOString(),
     markets: ids && ids.length ? rows : rows.slice(0, perPage),
-    benchmarkBtcChange24h: await feeds.llamaBtcBenchmark(),
+    benchmarkBtcChange24h: pythBench != null ? pythBench : await feeds.llamaBtcBenchmark(),
+    benchmarkSource: pythBench != null ? 'Pyth' : 'DeFiLlama',
   };
   fbCache = { at: Date.now(), key, payload };
   return payload;
@@ -202,6 +224,28 @@ async function fetchMarkets(args) {
   } catch (_fbErr) {
     throw primaryErr;
   }
+}
+
+// The Chasing-green benchmark: Bitcoin's 24h % change, from Pyth when
+// the oracle answers (latest vs 24h-ago Hermes updates), else from
+// CoinGecko exactly as before Pyth existed. The winning source is
+// NAMED on the payload (benchmarkSource) and printed in the flag's
+// evidence — a verdict cites where its benchmark came from. Pyth
+// results cache for five minutes; failures fall through silently
+// (feeds.js negatively caches a walled Hermes for 30 minutes).
+let pythBenchCache = { at: 0, value: null };
+async function pythBenchmark() {
+  if (pythBenchCache.value != null && Date.now() - pythBenchCache.at < 5 * 60 * 1000) {
+    return pythBenchCache.value;
+  }
+  const v = await feeds.pythBtcBenchmark({ apiKey: PYTH_API_KEY });
+  if (v != null) pythBenchCache = { at: Date.now(), value: v };
+  return v;
+}
+async function resolveBenchmark(rows) {
+  const pyth = await pythBenchmark();
+  if (pyth != null) return { value: pyth, source: 'Pyth' };
+  return { value: await btcBenchmark(rows), source: 'CoinGecko' };
 }
 
 // Bitcoin's 24h change, tracked across fetches: learned free whenever
@@ -275,7 +319,14 @@ async function fetchSolana() {
   }
   const endpoints = FORCE.has('solana') ? SOLANA_ENDPOINTS.slice(1) : SOLANA_ENDPOINTS;
   const s = await feeds.fetchSolanaStatus(endpoints);
-  const payload = { slot: s.slot, epoch: s.epoch, tps: s.tps, source: s.source, fetchedAt: new Date().toISOString() };
+  // Pyth SOL/USD rides along as a labelled cross-check when the oracle
+  // answers; null (and unmentioned by the strip) when it doesn't.
+  const pyth = await feeds.pythLatest({ apiKey: PYTH_API_KEY });
+  const pythSol = pyth.get(feeds.PYTH_FEEDS.solana);
+  const payload = {
+    slot: s.slot, epoch: s.epoch, tps: s.tps, source: s.source, fetchedAt: new Date().toISOString(),
+    solPricePyth: pythSol ? pythSol.price : null,
+  };
   solanaCache = { at: Date.now(), payload };
   return payload;
 }
@@ -530,6 +581,8 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({
       ok: true, apiKeyConfigured: Boolean(API_KEY), plan: API_PLAN,
       heliusConfigured: Boolean(HELIUS_API_KEY),
+      rugcheckKeyConfigured: Boolean(RUGCHECK_API_KEY),
+      pythKeyConfigured: Boolean(PYTH_API_KEY),
       feedForce: [...FORCE],
     }));
   }
@@ -561,6 +614,67 @@ const server = http.createServer(async (req, res) => {
       console.warn(`[api] CoinGecko search failed (${err.message})`);
       return res.end(JSON.stringify({ results: [] }));
     }
+  }
+
+  if (url.pathname === '/api/candles') {
+    // Hourly GeckoTerminal candles for one tracked token — the price
+    // path the Stop breach flag judges against. Resolves by CoinGecko
+    // id or by symbol (the decision log keys episodes by symbol).
+    // Untracked tokens and GeckoTerminal failures answer candles: null
+    // — no series, no judgment, never a fabricated one.
+    const idParam = (url.searchParams.get('id') || '').trim().toLowerCase();
+    const symParam = (url.searchParams.get('symbol') || '').trim().toLowerCase();
+    const token = feeds.BY_ID.get(idParam)
+      || feeds.TOKEN_MAP.find((t) => t.symbol === symParam)
+      || null;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (!token) return res.end(JSON.stringify({ candles: null, reason: 'token not in the tracked set' }));
+    const candles = await feeds.geckoTerminalCandles(token.mint);
+    return res.end(JSON.stringify({
+      candles,
+      source: 'GeckoTerminal hourly candles (CoinGecko onchain)',
+      resolution: 'hourly',
+      fetchedAt: new Date().toISOString(),
+    }));
+  }
+
+  if (url.pathname === '/api/risk') {
+    // RugCheck risk summaries (+ on-chain mint/freeze authorities) for
+    // the tracked tokens among the requested CoinGecko ids. A token
+    // with no report is simply ABSENT from the map — the client shows
+    // no badge rather than an invented one.
+    const idsParam = (url.searchParams.get('ids') || '')
+      .split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[a-z0-9-]+$/.test(s)).slice(0, 25);
+    const risks = {};
+    await Promise.all(idsParam.map(async (id) => {
+      const token = feeds.BY_ID.get(id);
+      if (!token) return;
+      const risk = await feeds.rugcheckRisk(token.mint, {
+        apiKey: RUGCHECK_API_KEY, endpoints: SOLANA_ENDPOINTS,
+      });
+      if (risk) risks[id] = risk;
+    }));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({
+      risks,
+      source: 'RugCheck (score, risks, LP lock) + Solana RPC (mint/freeze authorities)',
+      fetchedAt: new Date().toISOString(),
+    }));
+  }
+
+  if (url.pathname === '/api/mood') {
+    // The Fear & Greed market-mood line (Alternative.me, keyless).
+    // Failure answers value: null — the desk prints its unavailable
+    // line rather than guessing the market's mood.
+    const mood = await feeds.fearGreed();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({
+      value: mood ? mood.value : null,
+      label: mood ? mood.label : null,
+      date: mood ? mood.date : null,
+      source: 'Alternative.me Fear & Greed Index',
+      fetchedAt: new Date().toISOString(),
+    }));
   }
 
   if (url.pathname === '/api/markets') {
@@ -618,6 +732,7 @@ server.listen(PORT, () => {
   console.log(`Long Tail entry listening on port ${PORT}`);
   console.log(`CoinGecko: ${API_KEY ? `${API_PLAN} key configured` : 'keyless public access (rate-limited)'}`);
   console.log(`Helius fallback: ${HELIUS_API_KEY ? 'configured (Mirror + Solana RPC)' : 'inactive (no HELIUS_API_KEY)'}`);
+  console.log(`RugCheck: keyless${RUGCHECK_API_KEY ? ' + API key' : ''} (risk badges + authorities) · Pyth benchmark: ${PYTH_API_KEY ? 'key set' : 'keyless attempt, CoinGecko fallback'}`);
   if (FORCE.size) console.log(`UVU_FEED_FORCE active (test hook): ${[...FORCE].join(', ')}`);
 });
 

@@ -137,9 +137,9 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
   console.log('\nTE-7 flag port');
   {
     const cov = coverage();
-    check('coverage: "checks run: 5 of 10 flag types"', cov.line === 'checks run: 5 of 10 flag types' && cov.flagTypesTotal === pe.get('FLAG_TYPES').length);
-    check('coverage: flags 6–10 each listed "not available on wallet data" with a reason', cov.off.length === 5 && cov.off.every((o) => o.status === 'not available on wallet data' && o.reason.length > 20)
-      && ['Bought the top', 'Sold the bottom', 'Chasing green', 'Herd checks', 'Oversized positions'].every((t) => cov.off.some((o) => o.type === t)));
+    check('coverage: "checks run: 5 of 11 flag types"', cov.line === 'checks run: 5 of 11 flag types' && cov.flagTypesTotal === pe.get('FLAG_TYPES').length);
+    check('coverage: the six non-wallet checks each listed "not available on wallet data" with a reason', cov.off.length === 6 && cov.off.every((o) => o.status === 'not available on wallet data' && o.reason.length > 20)
+      && ['Stop breach', 'Bought the top', 'Sold the bottom', 'Chasing green', 'Herd checks', 'Oversized positions'].every((t) => cov.off.some((o) => o.type === t)));
     const big = openFlags({ lastCloseByCoin: {}, lastClose: null, lastFullCloseByCoin: {}, position: { qty: 1, entryPrice: 1 } }, { mint: 'Z', ts: T0, sizeUsd: 1e9, price: 2 });
     check('flags: a huge buy never fires Oversized (equity unknown) or Chasing green / Herd / Top', big.length === 0);
     check('flags: constants come from app.js itself (REVENGE 30 min, FOMO 10 min, ESCALATION 30 min)', pe.get('REVENGE_WINDOW_MS') === 30 * MIN && pe.get('FOMO_WINDOW_MS') === 10 * MIN && pe.get('ESCALATION_WINDOW_MS') === 30 * MIN);
@@ -455,7 +455,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     need('counts keys', Object.keys(m.counts).sort().join() === 'buys,collapsedTx,hopRows,sells');
     need('skipped keys (all present)', Object.keys(m.skipped).sort().join() === [...SKIP_KEYS].sort().join());
     need('coverage', isInt(m.coverage.flagTypesRun) && isInt(m.coverage.flagTypesTotal) && typeof m.coverage.line === 'string' && Array.isArray(m.coverage.run) && m.coverage.off.every((o) => Object.keys(o).sort().join() === 'reason,status,type,wq' && o.status === 'not available on wallet data'));
-    need('coverage line', m.coverage.line === 'checks run: 5 of 10 flag types' && m.coverage.run.length === 5 && m.coverage.off.length === 5);
+    need('coverage line', m.coverage.line === 'checks run: 5 of 11 flag types' && m.coverage.run.length === 5 && m.coverage.off.length === 6);
     need('fetchedAt', /\.\d{3}Z$/.test(m.fetchedAt));
     need('source (failover layer: every report names its feed)', m.source === 'CoinGecko' || m.source === 'Helius');
     need('cached nulls', typeof m.cached === 'boolean' && (m.cached ? isInt(m.cacheAgeSeconds) && isInt(m.refreshAvailableInSeconds) && typeof m.cacheReason === 'string' : m.cacheAgeSeconds === null && m.refreshAvailableInSeconds === null && m.cacheReason === null));

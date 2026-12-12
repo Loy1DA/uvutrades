@@ -85,6 +85,7 @@ let searchCoins = {};
 const tradeCoin = (id) => markets.find((m) => m.id === id) || searchCoins[id] || null;
 let marketsFetchedAt = 0; // when the current list was successfully loaded
 let marketsBenchmark = null; // Bitcoin's 24h % change, pinned across views (see loadMarkets)
+let marketsBenchmarkSource = 'CoinGecko'; // who served the benchmark (payload.benchmarkSource): 'Pyth' when the oracle answers
 let marketsView = null;      // the ecosystem view the CURRENT list was loaded with
 let marketsStubbed = false;
 let marketsError = false;   // last load failed outright (vs. succeeded with zero rows)
@@ -420,7 +421,10 @@ function computeOpenFlags(coin, now, sizeUsd) {
     : (btc ? (btc.price_change_percentage_24h ?? null) : null);
   if (btcChg != null && coin.id !== 'bitcoin') {
     if (chg > FOMO_SURGE_PCT && chg - btcChg > FOMO_SURGE_PCT) {
-      flags.push(`⚑ Chasing green — this token is up ${fmtPct(chg)} in 24h while Bitcoin is at ${fmtPct(btcChg)}. You're buying the part that's already stretched.`);
+      // The evidence names its benchmark source (Pyth when the oracle
+      // served it, CoinGecko otherwise) — pointsOf reads the two
+      // percentages back out, and the source rides after the second %.
+      flags.push(`⚑ Chasing green — this token is up ${fmtPct(chg)} in 24h while Bitcoin is at ${fmtPct(btcChg)} (per ${marketsBenchmarkSource}). You're buying the part that's already stretched.`);
     }
   } else if (chg > FOMO_SURGE_PCT) {
     flags.push(`⚑ Chasing green — this token is already up ${fmtPct(chg)} in 24h.`);
@@ -453,6 +457,136 @@ function computeCloseFlags(position, exitPrice) {
     flags.push(`⚑ Sold the bottom — you exited at ${fmtPrice(exitPrice)}, within 2% of this token's 7-day low (${fmtPrice(low)}). Panic, or a plan?`);
   }
   return flags;
+}
+
+// ---------------- stop breach (hourly-candle path check) ----------------
+// The one flag that is not computed at submit time: whether a trader
+// SAT THROUGH their own stop is a fact about the price path over the
+// position's life, so it is judged afterwards, from hourly candles
+// (GeckoTerminal, via /api/candles), against the stop frozen into the
+// position's plan at open. The detector itself is pure — candles in,
+// flag text or null out — so the calibration harness and the Wallet
+// Mirror's engine run the identical function over their own series.
+//
+// A breach needs BOTH halves: a candle traded through the stop level,
+// AND the position was still open at the end of the NEXT full candle.
+// An exit inside the crossing candle (the disciplined stop-out) or
+// the candle after it never flags. The crossing itself must clear the
+// level by more than a hair (0.1%): a wick that kisses the stop and a
+// same-price exit at the stop both stay clean — the plan verdict's
+// half-percent slack reads the exit the same way.
+const STOP_BREACH_CANDLE_MS = 3600_000;
+const STOP_BREACH_TOL = 0.001; // 0.1% through the level before it counts as through
+
+function stopBreachFlag({ symbol, opens, exitStop, endTs, candles }) {
+  if (exitStop == null || !Number.isFinite(exitStop) || exitStop >= 0) return null;
+  if (!Array.isArray(opens) || !opens.length) return null;
+  if (!Array.isArray(candles) || candles.length < 2) return null;
+  let crossIdx = -1;
+  let crossStop = null;
+  let crossEntry = null;
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    // The position as it stood when this candle began: blended entry
+    // over the episode's opens up to the candle's start. (An open
+    // placed mid-candle starts being judged from the next candle.)
+    let qty = 0;
+    let cost = 0;
+    for (const o of opens) {
+      if (o.ts <= c.ts && o.price > 0) { qty += o.sizeUsd / o.price; cost += o.sizeUsd; }
+    }
+    if (qty <= 0) continue;
+    const entry = cost / qty;
+    const stopLevel = entry * (1 + exitStop);
+    if (c.low < stopLevel * (1 - STOP_BREACH_TOL)) { crossIdx = i; crossStop = stopLevel; crossEntry = entry; break; }
+  }
+  if (crossIdx < 0) return null;
+  // Still held at least one FULL candle after the crossing candle:
+  // the candle after the crossing must exist and have ENDED before
+  // the position did (endTs = the full close, or now while it is open).
+  const next = candles[crossIdx + 1];
+  if (!next || endTs < next.ts + STOP_BREACH_CANDLE_MS) return null;
+  // Depth: the lowest low from the crossing candle up to the exit.
+  let minLow = Infinity;
+  for (let i = crossIdx; i < candles.length && candles[i].ts < endTs; i++) {
+    if (candles[i].low < minLow) minLow = candles[i].low;
+  }
+  if (!isFinite(minLow)) minLow = candles[crossIdx].low;
+  const depthPct = ((crossStop - minLow) / crossStop) * 100;
+  const hoursHeld = Math.max(1, Math.round((endTs - (candles[crossIdx].ts + STOP_BREACH_CANDLE_MS)) / STOP_BREACH_CANDLE_MS));
+  return `⚑ Stop breach — hourly candles (GeckoTerminal) show ${String(symbol).toUpperCase()} traded through your stop at ${fmtPrice(crossStop)} (your ${pct1(Math.abs(exitStop))} stop under a ${fmtPrice(crossEntry)} entry), down to ${fmtPrice(minLow)} — ${depthPct.toFixed(1)}% through the stop — and you were still holding ${hoursHeld}h after the crossing candle closed. A stop you sit through is just a hope with a number on it.`;
+}
+
+// The log's position episodes, per symbol: an episode runs from an
+// open (with no position live) to the full close that ends it — the
+// same span the averaging-down count reads from lastFullCloseByCoin.
+// The governing stop is the episode's first stored one (a position's
+// plan is frozen at its first open; adds inherit it).
+function stopBreachEpisodes() {
+  const eps = [];
+  const live = new Map();
+  for (const e of state.log) {
+    if (e.type === 'open') {
+      let ep = live.get(e.symbol);
+      if (!ep) {
+        ep = { symbol: e.symbol, name: e.name, opens: [], firstOpen: e, exitStop: null, endTs: null };
+        live.set(e.symbol, ep);
+        eps.push(ep);
+      }
+      ep.opens.push({ ts: e.ts, price: e.price, sizeUsd: e.sizeUsd });
+      if (ep.exitStop == null && e.exitStop != null) ep.exitStop = e.exitStop;
+    } else if (e.type === 'close' && e.sellPct >= 100) {
+      const ep = live.get(e.symbol);
+      if (ep) { ep.endTs = e.ts; live.delete(e.symbol); }
+    }
+  }
+  return eps;
+}
+
+// The evaluation pass: fetch each unjudged episode's hourly candles
+// and let the detector speak. A flag, once earned, is appended to the
+// episode's first open entry — history does not un-happen — and flows
+// through the report like every other open-side flag. Episodes whose
+// token GeckoTerminal can't resolve, or that opened before the candle
+// window reaches, stay unjudged (no series, no verdict).
+// The sample history is exempt: its price path is scripted fiction
+// with invented prices, so real candles have nothing true to say
+// about it — the same reason the Mirror never judges a plan it can't
+// see. (The calibration harness drives the detector directly.)
+let breachCheckInFlight = false;
+async function refreshStopBreaches(now = Date.now()) {
+  if (state.sample) return;
+  if (breachCheckInFlight) return;
+  const eps = stopBreachEpisodes().filter((ep) => ep.exitStop != null &&
+    !(ep.firstOpen.flags || []).some((f) => f.includes('Stop breach')));
+  if (!eps.length) return;
+  breachCheckInFlight = true;
+  try {
+    const candleBySymbol = {};
+    await Promise.all([...new Set(eps.map((e) => e.symbol))].map(async (sym) => {
+      try {
+        const res = await fetchWithTimeout(`/api/candles?symbol=${encodeURIComponent(sym)}`);
+        if (!res.ok) return;
+        const j = await res.json();
+        if (j && Array.isArray(j.candles) && j.candles.length >= 2) candleBySymbol[sym] = j.candles;
+      } catch { /* no candles, no judgment */ }
+    }));
+    let changed = false;
+    for (const ep of eps) {
+      const candles = candleBySymbol[ep.symbol];
+      if (!candles) continue;
+      if (candles[0].ts > ep.opens[0].ts) continue; // the window doesn't reach the open
+      const flag = stopBreachFlag({
+        symbol: ep.symbol, opens: ep.opens, exitStop: ep.exitStop,
+        endTs: ep.endTs != null ? ep.endTs : now, candles,
+      });
+      if (flag) {
+        (ep.firstOpen.flags = ep.firstOpen.flags || []).push(flag);
+        changed = true;
+      }
+    }
+    if (changed) { save(); renderLog(); renderAccount(); }
+  } finally { breachCheckInFlight = false; }
 }
 
 // ---------------- market data ----------------
@@ -521,6 +655,7 @@ async function loadMarkets() {
         const b = markets.find((m) => m.id === 'bitcoin');
         if (b && b.price_change_percentage_24h != null) marketsBenchmark = b.price_change_percentage_24h;
       }
+      if (payload.benchmarkSource) marketsBenchmarkSource = payload.benchmarkSource;
     }
     // Refresh what each open position last SAW: its last known price
     // and its 7-day range. A position whose coin drops out of the
@@ -561,7 +696,7 @@ async function loadMarkets() {
     if (attr) {
       attr.innerHTML = payload.fallback
         ? 'Market data by <a href="https://dexscreener.com" target="_blank" rel="noopener">DexScreener</a> — CoinGecko was unreachable, so this is the desk\'s tracked Solana token set, priced live; 7-day ranges at daily resolution by DeFiLlama. Scores and flags are UvU\'s own computations.'
-        : 'Market data provided by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a>. Liquidity by DexScreener. Scores and flags are UvU\'s own computations.';
+        : 'Market data provided by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a>. Liquidity by DexScreener · token risk by RugCheck · stop judgments from GeckoTerminal hourly candles. Scores and flags are UvU\'s own computations.';
     }
   } catch {
     // A failed load keeps the last good list AND the price book —
@@ -585,6 +720,8 @@ async function loadMarkets() {
   renderAccount();
   renderPositions();
   refreshHeldPrices();
+  refreshStopBreaches(); // hourly-candle stop judgments (server-cached; silent without data)
+  loadRisk(); // RugCheck badges for the rows on screen (server-cached an hour)
   // If the ecosystem switch was flipped while this load was in flight,
   // the checkbox and the list on screen disagree — load the view the
   // checkbox actually asks for (audit catch, 2026-12-03).
@@ -620,6 +757,87 @@ async function refreshHeldPrices() {
     }
     if (changed) { save(); renderPositions(); renderAccount(); }
   } catch { /* the book keeps its last known prices */ }
+}
+
+// ---------------- token risk (RugCheck) ----------------
+// Risk summaries for the tokens on screen, fetched from /api/risk
+// (RugCheck score/risks/LP lock + on-chain mint/freeze authorities,
+// cached an hour server-side). A token with no report gets NO badge
+// and NO warning — absence of data is shown as absence, never dressed
+// up as safety.
+let riskById = {};
+let riskLoading = false;
+async function loadRisk() {
+  if (riskLoading || !markets.length) return;
+  riskLoading = true;
+  try {
+    const ids = [...new Set(markets.map((m) => m.id))].slice(0, 100);
+    const res = await fetchWithTimeout(`/api/risk?ids=${encodeURIComponent(ids.join(','))}`);
+    if (!res.ok) return;
+    const j = await res.json();
+    if (j && j.risks && typeof j.risks === 'object') {
+      riskById = { ...riskById, ...j.risks };
+      renderScreener();
+      updateRiskWarning();
+    }
+  } catch { /* badges are a supplement; the desk runs without them */ }
+  finally { riskLoading = false; }
+}
+
+function riskBadge(c) {
+  const r = riskById[c.id];
+  if (!r || !r.band) return '';
+  const cls = r.band === 'Good' ? 'risk-good' : r.band === 'Caution' ? 'risk-caution' : 'risk-danger';
+  const title = r.topRisk ? `${r.band} — top risk: ${r.topRisk} (RugCheck)` : `${r.band} (RugCheck)`;
+  return `<span class="risk-badge ${cls}" title="${esc(title)}">${r.band}</span>`;
+}
+
+// The pre-trade warning: fires on a Danger band OR a live freeze/mint
+// authority — the two facts that can make a position unsellable or
+// diluted after the fact. It warns, in the trade box, before confirm;
+// it never blocks. Free will is the product's law — the desk's job is
+// to make sure the risk was SEEN.
+function riskWarningFor(coin) {
+  const r = coin ? riskById[coin.id] : null;
+  if (!r) return '';
+  const parts = [];
+  if (r.freezeAuthority) parts.push('the creator can still freeze wallets on this token — you could be blocked from selling');
+  if (r.mintAuthority) parts.push('the creator can still mint new supply — your share can be diluted at any time');
+  if (!parts.length && r.band === 'Danger') {
+    parts.push(`RugCheck rates this token Danger (risk score ${r.scoreNormalised}/100${r.topRisk ? ` — ${r.topRisk}` : ''})`);
+  }
+  if (!parts.length) return '';
+  return `⚠ Token risk (RugCheck): ${parts.join('; ')}. This is a paper trade, but the habit is the point — know it before you ape.`;
+}
+
+function updateRiskWarning() {
+  const el = document.getElementById('modal-risk');
+  if (!el) return;
+  const sideEl = document.getElementById('f-side');
+  const coin = sideEl && sideEl.value === 'open'
+    ? tradeCoin(document.getElementById('f-coin-id').value) : null;
+  const text = coin ? riskWarningFor(coin) : '';
+  el.textContent = text;
+  el.classList.toggle('hidden', !text);
+}
+
+// ---------------- market mood (Fear & Greed) ----------------
+// One small line in the desk: the market's mood, named with its
+// source and day. Unavailable is a sentence, not a silence — a mood
+// the desk can't read is stated, never guessed.
+async function loadMood() {
+  const el = document.getElementById('market-mood');
+  if (!el) return;
+  try {
+    const res = await fetchWithTimeout('/api/mood');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const j = await res.json();
+    el.textContent = j && j.value != null
+      ? `Market mood: ${j.value} · ${j.label} — Fear & Greed Index (Alternative.me)${j.date ? ` · ${j.date}` : ''}`
+      : 'Market mood unavailable right now — the Fear & Greed Index (Alternative.me) could not be read.';
+  } catch {
+    el.textContent = 'Market mood unavailable right now — the Fear & Greed Index (Alternative.me) could not be read.';
+  }
 }
 
 // ---------------- What's Cooking panel ----------------
@@ -800,13 +1018,13 @@ function renderScreener() {
   renderSearchCount(visible.length);
   if (!markets.length) {
     body.innerHTML = marketsError
-      ? '<tr><td colspan="9" class="muted">Market data failed to load. Check your connection and hit <strong>Refresh prices</strong> above.</td></tr>'
-      : '<tr><td colspan="9" class="muted">No tokens returned for this filter right now. Try the other view or Refresh prices.</td></tr>';
+      ? '<tr><td colspan="10" class="muted">Market data failed to load. Check your connection and hit <strong>Refresh prices</strong> above.</td></tr>'
+      : '<tr><td colspan="10" class="muted">No tokens returned for this filter right now. Try the other view or Refresh prices.</td></tr>';
     renderScreenerMore(0);
     return;
   }
   if (!visible.length) {
-    body.innerHTML = '<tr><td colspan="9" class="muted">No tokens match your search. Clear the search to see the full list.</td></tr>';
+    body.innerHTML = '<tr><td colspan="10" class="muted">No tokens match your search. Clear the search to see the full list.</td></tr>';
     renderScreenerMore(0);
     return;
   }
@@ -820,6 +1038,7 @@ function renderScreener() {
       <td>${fmtBig(c.total_volume)}</td>
       <td>${fmtBig(c.market_cap)}</td>
       <td>${fmtBig(c.liquidity_usd)}</td>
+      <td>${riskBadge(c)}</td>
       <td>${sparklineSvg(c)}</td>
       <td>${isStablecoin(c)
         ? '<span class="muted small">Stablecoin — pegged to $1, nothing to trade</span>'
@@ -1315,6 +1534,16 @@ const FLAG_TYPES = [
       if (!m) return 4;
       const p = Number(m[1]);
       return p <= 1 ? 6 : p <= 5 ? 4 : 2;
+    } },
+  // How far past the stop the price travelled, in % through the stop
+  // level: up to 2% → 3 · 2–6% → 5 · beyond 6% → 7. (A flag written
+  // before the depth was printed prices mid-band.)
+  { label: 'Stop breach', deduction: 5, test: (f) => f.includes('Stop breach'),
+    pointsOf: (f) => {
+      const m = f.match(/([\d.]+)% through the stop/);
+      if (!m) return 5;
+      const d = Number(m[1]);
+      return d <= 2 ? 3 : d <= 6 ? 5 : 7;
     } },
   // Where the bought token sat on the most-searched list: 11–15 → 2 ·
   // 6–10 → 3 · top 5 → 4. (Trending with no rank printed prices mid-band.)
@@ -2197,6 +2426,7 @@ function openTradeModal(coinId) {
   updateSizeHint();
   // Surface habit flags BEFORE the trade can be confirmed — that's the point.
   showModalFlags(computeOpenFlags(coin, Date.now()));
+  updateRiskWarning(); // RugCheck warning rides alongside, in its own line
   modal.classList.remove('hidden');
 }
 
@@ -3531,6 +3761,7 @@ async function loadSolana() {
     if (!el) return;
     el.textContent = `Solana mainnet · Slot ${Number(d.slot).toLocaleString('en-US')} · Epoch ${d.epoch}` +
       (d.tps != null ? ` · ~${Math.round(d.tps).toLocaleString('en-US')} TPS` : '') +
+      (d.solPricePyth != null ? ` · SOL ${fmtPrice(d.solPricePyth)} (Pyth)` : '') +
       (d.source && /Helius/.test(d.source) ? ' — live from the Solana RPC (via Helius)' : ' — live from the Solana RPC');
     el.classList.remove('hidden');
   } catch { /* chain data is a bonus; silence on failure */ }
@@ -3555,11 +3786,12 @@ reconcileDeskBackup();
 loadMarkets();
 loadCooking();
 loadSolana();
+loadMood();
 renderLog();
 
 // Auto-refresh prices every 60s (matches the server's 60s cache, so it costs
 // no extra CoinGecko calls; the cooking endpoint caches server-side for 5
 // minutes). Pauses while the tab is hidden; the in-flight guards inside
 // loadMarkets / loadCooking keep a slow load from stacking.
-setInterval(() => { if (!document.hidden) { loadMarkets(); loadCooking(); loadSolana(); } }, 60_000);
+setInterval(() => { if (!document.hidden) { loadMarkets(); loadCooking(); loadSolana(); loadMood(); } }, 60_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadMarkets(); loadCooking(); } });

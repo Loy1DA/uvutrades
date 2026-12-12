@@ -162,6 +162,11 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 /* ---------- banners & modal ---------- */
 .banner { max-width: 1120px; margin: 1rem auto 0; padding: .6rem 1rem; border-radius: 8px; background: #33230a; border: 1px solid var(--accent); color: #ffd9a8; }
 .banner-flag { background: #380f24; border-color: var(--pink); color: #ffc2dd; }
+.banner-risk { background: #3a2a08; border-color: #d9a514; color: #ffe1a1; }
+.risk-badge { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: .12rem .55rem; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+.risk-good { color: #7ee2a8; border-color: #2c6e49; }
+.risk-caution { color: #ffd97e; border-color: #8a6d1f; }
+.risk-danger { color: #ff9d9d; border-color: #8f2f2f; }
 .modal { position: fixed; inset: 0; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; padding: 1rem; z-index: 10; }
 .modal-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem; width: 100%; max-width: 440px; max-height: calc(100vh - 2rem); overflow-y: auto; }
 .modal-card h3 { margin-top: 0; }

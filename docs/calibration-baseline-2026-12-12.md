@@ -153,6 +153,40 @@ Martingale **80** (−30 / +10) · Tilter **76** (−45 / +21) · Control
 Tilt episode: −45 gross, −24 net score effect. The v1 table is kept
 here so any future grading change can diff against both baselines.
 
+## Addendum — Stop breach gate (pre-submission data upgrade, 2026-12-12)
+
+The Stop breach flag (11th flag type) judges a price PATH, so it runs
+as an evaluation pass (`refreshStopBreaches`) over hourly
+GeckoTerminal candles rather than inside the open/close flag
+detectors. The calibration harness now feeds that pass fixture
+candles built from each script's own price steps and asserts the
+gate:
+
+- **No archetype moves.** Disciplined 100 · FOMO 0 · Tilter 75 ·
+  Martingale 44 · Disposition 89 · counterfactual 100 — identical
+  scores AND deduction totals before and after the candle pass. Every
+  archetype exit lands exactly ON its stop or carries no stop; the
+  detector's strict crossing test (candle low below the stop level,
+  with a 0.1% float-noise tolerance) never fires on a correct exit.
+- **The sample does not move either — by design.** The pass skips
+  sample state (scripted prices cannot be judged by real candles),
+  so the control anchor holds at 52 / −59 / +11, You vs You 72 → 76.
+  This corrects the build brief's expectation that the sample would
+  move: it cannot, honestly, and the harness now pins the exemption.
+- **Positive control — the Stop Sitter.** A new script: SOL opened at
+  $145 with a −10% stop (level $130.50), trimmed 10% at $128 ten
+  hours in, 10% more at $122, fully closed at $120 fifty hours after
+  the open, plus 19 clean winning planned trades. Before candles:
+  score 100 (ceiling-clamped from 104; −12 / +16). After the pass:
+  deductions 12 → 19 — exactly the −7 depth band (8.0% through the
+  stop), credits untouched, score 97. The flag text: "hourly candles
+  (GeckoTerminal) show SOL traded through your stop at $130.50 …
+  down to $120.00 — 8.0% through the stop — and you were still
+  holding 39h after the crossing candle closed."
+
+Severity bands for Stop breach (priced from the printed depth):
+≤2% through the stop → −3 · 2–6% → −5 · beyond 6% → −7.
+
 ## Re-running
 
 ```

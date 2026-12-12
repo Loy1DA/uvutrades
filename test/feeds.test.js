@@ -283,5 +283,142 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
     check('service failover: an unkeyed Helius client is never walked', e2 instanceof MirrorError && e2.code === 'UPSTREAM_ERROR');
   }
 
+  // ---------- pre-submission upgrade: GeckoTerminal candles ----------
+  console.log('GeckoTerminal candles');
+  feeds.__resetFeedCaches();
+  const GT_POOLS = { data: [
+    // WIF is only the QUOTE here — deepest reserve, but it would price the other token.
+    { attributes: { address: 'PoolQuoteSide', reserve_in_usd: '9000000' }, relationships: { base_token: { data: { id: 'solana_SomeOtherMint' } }, quote_token: { data: { id: `solana_${WIF}` } } } },
+    { attributes: { address: 'PoolShallow', reserve_in_usd: '1000' }, relationships: { base_token: { data: { id: `solana_${WIF}` } }, quote_token: { data: { id: `solana_${USDC}` } } } },
+    { attributes: { address: 'PoolDeep', reserve_in_usd: '5000000' }, relationships: { base_token: { data: { id: `solana_${WIF}` } }, quote_token: { data: { id: `solana_${USDC}` } } } },
+  ] };
+  const GT_OHLCV = { data: { attributes: { ohlcv_list: [
+    [1700003600, 152, 155, 149, 154, 1200], // newest first, as served
+    [1700000000, 150, 153, 148, 152, 1000],
+  ] } } };
+  {
+    let calls = 0;
+    const gtFetch = router([
+      ['/tokens/', () => { calls++; return okJson(GT_POOLS); }],
+      ['/ohlcv/', () => { calls++; return okJson(GT_OHLCV); }],
+    ]);
+    const pool = await feeds.gtTopPool(WIF, { fetchImpl: gtFetch });
+    check('geckoterminal: pool pick requires the token as BASE and takes the deepest reserve', pool === 'PoolDeep');
+    const candles = await feeds.geckoTerminalCandles(WIF, { fetchImpl: gtFetch });
+    check('geckoterminal: OHLCV maps to ascending hourly candles in ms', candles.length === 2
+      && candles[0].ts === 1700000000000 && candles[0].low === 148 && candles[1].close === 154);
+    const callsBefore = calls;
+    const again = await feeds.geckoTerminalCandles(WIF, { fetchImpl: gtFetch });
+    check('geckoterminal: candles are cached (no second fetch inside 30 min)', again === candles && calls === callsBefore);
+    const dead = await feeds.geckoTerminalCandles(BONK, { fetchImpl: router([['api.geckoterminal.com', () => { throw new Error('down'); }]]) });
+    check('geckoterminal: an unreachable API yields null candles, never a fabricated series', dead === null);
+  }
+
+  // ---------- pre-submission upgrade: fallback ranges prefer GT hourly ----------
+  console.log('Fallback ranges (GeckoTerminal hourly first)');
+  {
+    const HOUR = 3600;
+    const gtOhlcv = { data: { attributes: { ohlcv_list: Array.from({ length: 168 }, (_, i) => {
+      const ts = 1700000000 + (167 - i) * HOUR; const p = 100 + ((167 - i) % 24);
+      return [ts, p, p + 2, p - 2, p, 10];
+    }) } } };
+    const routes = [
+      dexRoute, jupRoute,
+      ['geckoterminal.com/api/v2/networks/solana/tokens/', okJson({ data: [
+        { attributes: { address: 'PoolSol', reserve_in_usd: '5000000' }, relationships: { base_token: { data: { id: `solana_${SOL}` } }, quote_token: { data: { id: `solana_${USDC}` } } } },
+        { attributes: { address: 'PoolBonk', reserve_in_usd: '500000' }, relationships: { base_token: { data: { id: `solana_${BONK}` } }, quote_token: { data: { id: `solana_${SOL}` } } } },
+      ] })],
+      ['geckoterminal.com/api/v2/networks/solana/pools/', okJson(gtOhlcv)],
+      llamaChart(SOL, chartPrices(140, 1)), llamaChart(BONK, chartPrices(0.00002, 0)),
+    ];
+    feeds.__resetFeedCaches();
+    const rows = await feeds.buildFallbackMarkets({ ids: ['solana', 'bonk'], fetchImpl: router(routes) });
+    const sol = rows.find((r) => r.id === 'solana');
+    check('fallback ranges: GeckoTerminal hourly closes become the sparkline, labelled hourly',
+      sol.range_resolution === 'hourly' && sol.sparkline_in_7d.price.length === 168);
+  }
+  {
+    // GeckoTerminal down → DeFiLlama daily reconstruction, labelled daily (the pre-upgrade path).
+    const jupDex = ['api.dexscreener.com', okJson([
+      { baseToken: { address: JUP }, priceUsd: '0.80', priceChange: { h24: 1.5 }, volume: { h24: 900000 }, marketCap: 1000000000, liquidity: { usd: 4000000 } },
+    ])];
+    const routes = [jupDex, jupRoute,
+      ['api.geckoterminal.com', () => { throw new Error('gt down'); }],
+      llamaChart(JUP, chartPrices(0.7, 0.01))];
+    feeds.__resetFeedCaches();
+    const rows = await feeds.buildFallbackMarkets({ ids: ['jupiter-exchange-solana'], fetchImpl: router(routes) });
+    check('fallback ranges: with GeckoTerminal down, DeFiLlama daily closes serve, labelled daily',
+      rows[0].range_resolution === 'daily' && rows[0].sparkline_in_7d.price.length === 7);
+  }
+
+  // ---------- pre-submission upgrade: RugCheck + on-chain authorities ----------
+  console.log('RugCheck risk');
+  feeds.__resetFeedCaches();
+  const mintAccount = (mintOpt, freezeOpt) => {
+    const buf = Buffer.alloc(82);
+    buf.writeUInt32LE(mintOpt, 0);
+    buf.writeUInt32LE(freezeOpt, 46);
+    return okJson({ result: { value: { data: [buf.toString('base64'), 'base64'] } } });
+  };
+  const RPC = [{ url: 'https://rpc.test', label: 'test rpc' }];
+  {
+    const summary = { tokenProgram: 'Tokenkeg', risks: [{ name: 'High holder concentration', level: 'warn', description: 'Top 10 hold a lot', score: 900 }], score: 5100, score_normalised: 82, lpLockedPct: 12.5 };
+    const f = router([
+      ['api.rugcheck.xyz', okJson(summary)],
+      ['rpc.test', mintAccount(1, 0)],
+    ]);
+    const risk = await feeds.rugcheckRisk(BONK, { fetchImpl: f, endpoints: RPC });
+    check('rugcheck: summary maps score, band, risks and LP lock', risk.scoreNormalised === 82 && risk.band === 'Danger'
+      && risk.topRisk === 'High holder concentration' && risk.lpLockedPct === 12.5);
+    check('rugcheck: authorities come from the mint account (mint live, freeze renounced)', risk.mintAuthority === true && risk.freezeAuthority === false);
+    check('rugcheck bands: low score reads Good, mid reads Caution', feeds.rugBand(7) === 'Good' && feeds.rugBand(50) === 'Caution' && feeds.rugBand(null) === null);
+  }
+  {
+    // RugCheck down, RPC up: the authority facts still serve.
+    const f = router([
+      ['api.rugcheck.xyz', () => { throw new Error('rugcheck down'); }],
+      ['rpc.test', mintAccount(0, 1)],
+    ]);
+    const risk = await feeds.rugcheckRisk(WIF, { fetchImpl: f, endpoints: RPC });
+    check('rugcheck: a RugCheck outage still leaves the on-chain authorities', risk.band === null && risk.freezeAuthority === true && risk.mintAuthority === false);
+    // Both down → null, and an unreadable account reports authorities as unknown, not renounced.
+    const dead = await feeds.rugcheckRisk(JUP, { fetchImpl: router([['api.rugcheck.xyz', () => { throw new Error('down'); }], ['rpc.test', () => { throw new Error('down'); }]]), endpoints: RPC });
+    check('rugcheck: both sources down → null risk (no badge, no invention)', dead === null);
+    const noAcct = await feeds.mintAuthorities(JUP, { endpoints: RPC, fetchImpl: router([['rpc.test', okJson({ result: { value: null } })]]) });
+    check('rugcheck: a missing mint account reads as unknown authorities (null), never as renounced', noAcct === null);
+  }
+
+  // ---------- pre-submission upgrade: Pyth benchmark ----------
+  console.log('Pyth benchmark');
+  feeds.__resetFeedCaches();
+  const pythUpdate = (id, priceStr, expo, ts) => ({ id, price: { price: priceStr, expo, conf: '1000', publish_time: ts }, ema_price: { price: priceStr, expo, conf: '1000', publish_time: ts } });
+  {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const f = router([
+      ['updates/price/latest', okJson({ parsed: [pythUpdate(feeds.PYTH_FEEDS.bitcoin, '11000000000000', -8, nowSec)] })],
+      [`updates/price/${''}`, okJson({ parsed: [pythUpdate(feeds.PYTH_FEEDS.bitcoin, '10000000000000', -8, nowSec - 86400)] })],
+    ]);
+    // The timestamped route is matched by prefix; the router's first match wins, and 'latest' is checked first above.
+    const bench = await feeds.pythBtcBenchmark({ fetchImpl: f });
+    check('pyth: benchmark = latest vs 24h-ago Hermes prices, exponent applied', bench != null && Math.abs(bench - 10) < 1e-9);
+    const latest = await feeds.pythLatest({ fetchImpl: router([['hermes.pyth.network', okJson({ parsed: [pythUpdate(feeds.PYTH_FEEDS.solana, '5755000000', -8, nowSec)] })]]) });
+    check('pyth: latest prices parse by feed id (string integers, expo math)', Math.abs(latest.get(feeds.PYTH_FEEDS.solana).price - 57.55) < 1e-9);
+    const walled = await feeds.pythBtcBenchmark({ fetchImpl: router([['hermes.pyth.network', () => { throw new Error('HTTP 401'); }]]) });
+    check('pyth: a walled Hermes yields a null benchmark (CoinGecko fallback serves)', walled === null);
+  }
+
+  // ---------- pre-submission upgrade: Fear & Greed ----------
+  console.log('Fear & Greed');
+  {
+    // Failure first: the module caches a success for an hour, so the
+    // outage case must be exercised before the cache fills.
+    feeds.__resetFeedCaches();
+    const down = await feeds.fearGreed({ fetchImpl: router([['api.alternative.me', () => { throw new Error('down'); }]]) });
+    check('fear&greed: an unreachable index yields null (the desk prints its unavailable line)', down === null);
+    const f = router([['api.alternative.me', okJson({ data: [{ value: '74', value_classification: 'Greed', timestamp: '1765584000' }] })]]);
+    const mood = await feeds.fearGreed({ fetchImpl: f });
+    check('fear&greed: value, label and date map through', mood.value === 74 && mood.label === 'Greed' && mood.date === '2025-12-13');
+  }
+
   console.log(`\nAll ${passed} checks passed.`);
 })().catch((err) => { console.error(err.stack || err.message || err); process.exit(1); });
