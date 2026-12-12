@@ -2253,20 +2253,20 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('kicker kicker-blue') &&
     pageHtml.includes("Tonight's specials:") && pageHtml.includes('what the crowd is hungry for.') &&
     pageHtml.includes('buying straight off this board raises the herd flag'));
-  check('layout: the closing CTA is the lockup, the telling-on-you headline, the demo button and the fine print',
+  check('layout: the closing CTA is the lockup, Eric\'s told-on-you headline, the demo button and the fine print',
     pageHtml.includes('<img class="cta-lockup" src="logo-lockup.webp"') &&
-    pageHtml.includes('Your next trade is already <span class="grad">telling on you.</span>') &&
+    pageHtml.includes('Your next trade already told on you, <span class="grad">fix it before it happens.</span>') &&
     pageHtml.includes('Open the live desk') &&
     pageHtml.includes('Watch the 3-minute demo') &&
     pageHtml.includes('https://www.youtube.com/watch?v=AAoIg2LChG8') &&
     pageHtml.includes('Free · paper trading only · not financial advice'));
-  check('layout: the closing CTA ends with the teaser lines verbatim, beneath the fine print',
-    pageHtml.includes('Your next trade already told on you, fix it before it happens.') &&
+  check('layout: the teaser line sits verbatim directly beneath the closing headline, and no teaser block remains beneath the fine print',
     pageHtml.includes("iT's always you vs you....... or is IT?") &&
-    pageHtml.indexOf('Free · paper trading only · not financial advice') <
-      pageHtml.indexOf('Your next trade already told on you, fix it before it happens.') &&
-    pageHtml.indexOf('Your next trade already told on you, fix it before it happens.') <
-      pageHtml.indexOf("iT's always you vs you....... or is IT?"));
+    pageHtml.indexOf('Your next trade already told on you,') <
+      pageHtml.indexOf("iT's always you vs you....... or is IT?") &&
+    pageHtml.indexOf("iT's always you vs you....... or is IT?") <
+      pageHtml.indexOf('Free · paper trading only · not financial advice') &&
+    !pageHtml.includes('cta-teaser-line') && !pageHtml.includes('cta-teaser-hook'));
 
   // ---- Wallet Mirror window + P&L line (Eric, 2026-12-12) ----
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
