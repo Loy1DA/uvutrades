@@ -35,7 +35,7 @@
 
     <h3>Wallet Mirror</h3>
     <p>The Wallet Mirror is read-only. You sign a message to prove that a wallet is yours; no transaction is sent and nothing moves. The signature is verified and is not stored.</p>
-    <p>Your wallet address is used in server memory to build your report. A finished report is cached for about five minutes, and a verified Mirror proof session can last up to 24 hours. The address is passed to CoinGecko to fetch that wallet's own trading history. Helius is used only if the CoinGecko read comes back empty. Your wallet address is never logged or written to disk.</p>
+    <p>Your wallet address is used in server memory to build your report. A finished report is cached for about five minutes, and a verified Mirror proof session can last up to 24 hours. The address is passed to CoinGecko to fetch that wallet's own trading history. Helius is used only if the CoinGecko read comes back empty. If the Helius fallback is used, its fetched-history memo can remain in server memory while the server process runs. Your wallet address is never logged or written to disk.</p>
     <p>When you tap <strong>Proof</strong> on a flag, the transaction signature for that trade — not your wallet address — is sent to an on-chain proof service to fetch the public record.</p>
 
     <h3>Cookies and tracking</h3>
