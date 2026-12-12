@@ -2283,7 +2283,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('Your real wallet,') && pageHtml.includes('held up to the light.') &&
     pageHtml.includes('A score you can') && pageHtml.includes('win back.') &&
     pageHtml.includes('The whole market,') && pageHtml.includes('one tap from a trade.') &&
-    pageHtml.includes('Launching on SOL —') && pageHtml.includes('and built to belong there.') &&
+    pageHtml.includes('Born on Solana') && pageHtml.includes('and built for those who live there too.') &&
     pageHtml.includes('See what your last 90 days say about you'));
   check('layout: the proof strip is the preview four-stat row (flags · patterns · score · $0)',
     pageHtml.includes('<strong>9</strong><span>habit flags') &&
