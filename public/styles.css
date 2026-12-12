@@ -148,8 +148,18 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 #screener-table th, #screener-table td { padding: .45rem .32rem; }
 #screener-table .stable-note { display: inline-block; white-space: normal; max-width: 9.5rem; line-height: 1.35; }
 /* Habit Report: keep the intro column in view while the report card
-   scrolls (the feature grid already uses align-items: start). */
-#report .feature-copy { position: sticky; top: 1.25rem; }
+   scrolls — TWO-COLUMN LAYOUTS ONLY. This rule must never apply at the
+   single-column breakpoint (max-width: 860px, where .feature-grid
+   stacks): there the copy and the card share one column, and a sticky
+   copy stays pinned while the card scrolls underneath it, rendering
+   the two texts on top of each other (shipped bug, caught on a real
+   phone 2026-12-12). Scoped with the exact complement of the grid's
+   own breakpoint so the copy is only ever sticky when it sits in its
+   own column beside the card, where its travel is confined to that
+   column track and overlap is impossible. */
+@media (min-width: 861px) {
+  #report .feature-copy { position: sticky; top: 1.25rem; }
+}
 #log-mix { margin: 0 0 .4rem; min-height: 1em; }
 #log-patterns { margin: 0 0 .6rem; min-height: 1em; color: var(--flag); font-size: .88rem; }
 #log-patterns:empty { margin: 0; min-height: 0; }
