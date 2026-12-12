@@ -350,6 +350,14 @@ async function fetchSolanaStatus(endpoints, { fetchImpl = globalThis.fetch, time
 const GT_POOL_CACHE_MS = 24 * 3600_000;
 const GT_CANDLE_CACHE_MS = 30 * 60_000;
 const GT_NEGATIVE_CACHE_MS = 5 * 60_000; // a failure is retried in minutes, never trusted for a day
+// GeckoTerminal sits behind Cloudflare. Observed 2026-12-12: the
+// identical keyless calls succeed from a residential IP and fail from
+// the production host's datacenter egress — a browser UA + JSON
+// Accept is the standard mitigation for that class of refusal.
+const GT_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+  Accept: 'application/json',
+};
 const gtPoolCache = new Map();   // mint → { at, pool: address|null }
 const gtCandleCache = new Map(); // mint → { at, candles: [...]|null }
 
@@ -358,7 +366,7 @@ async function gtTopPool(mint, { fetchImpl = globalThis.fetch, base = GT_BASE } 
   if (hit && Date.now() - hit.at < (hit.pool ? GT_POOL_CACHE_MS : GT_NEGATIVE_CACHE_MS)) return hit.pool;
   let pool = null;
   try {
-    const j = await fetchJson(fetchImpl, `${base}/networks/solana/tokens/${mint}/pools`);
+    const j = await fetchJson(fetchImpl, `${base}/networks/solana/tokens/${mint}/pools`, { headers: GT_HEADERS });
     const rows = Array.isArray(j && j.data) ? j.data : [];
     let best = -1;
     for (const p of rows) {
@@ -387,7 +395,7 @@ async function geckoTerminalCandles(mint, { fetchImpl = globalThis.fetch, base =
     const pool = await gtTopPool(mint, { fetchImpl, base });
     if (pool) {
       const limit = Math.min(Math.max(Math.round(hours) || 168, 1), 1000);
-      const j = await fetchJson(fetchImpl, `${base}/networks/solana/pools/${pool}/ohlcv/hour?aggregate=1&limit=${limit}&currency=usd`);
+      const j = await fetchJson(fetchImpl, `${base}/networks/solana/pools/${pool}/ohlcv/hour?aggregate=1&limit=${limit}&currency=usd`, { headers: GT_HEADERS });
       const list = j && j.data && j.data.attributes && Array.isArray(j.data.attributes.ohlcv_list)
         ? j.data.attributes.ohlcv_list : [];
       const rows = list
