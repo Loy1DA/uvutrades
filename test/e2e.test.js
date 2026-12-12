@@ -2409,8 +2409,14 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check('layout: the screener-fit rules ship in the stylesheet (tight cells, wrapping stablecoin note)',
     stylesCss.includes('#screener-table th, #screener-table td') &&
     stylesCss.includes('#screener-table .stable-note') && stylesCss.includes('white-space: normal'));
-  check('layout: the Habit Report intro column is sticky in the stylesheet',
-    stylesCss.includes('#report .feature-copy') && stylesCss.includes('position: sticky'));
+  const stickyScopeIdx = stylesCss.indexOf('@media (min-width: 861px)');
+  const stickyScopeBlock = stickyScopeIdx === -1 ? '' :
+    stylesCss.slice(stickyScopeIdx, stylesCss.indexOf('\n}', stickyScopeIdx));
+  check('layout: the Habit Report intro column is sticky ONLY above the grid breakpoint (two-column layouts; never at phone widths, where a pinned copy overlapped the scrolling report card)',
+    stickyScopeIdx !== -1 &&
+    stickyScopeBlock.includes('#report .feature-copy { position: sticky; top: 1.25rem; }') &&
+    stylesCss.indexOf('#report .feature-copy') === stylesCss.lastIndexOf('#report .feature-copy') &&
+    stylesCss.indexOf('#report .feature-copy') > stickyScopeIdx);
   check('layout: the desk account stat is labelled as fired flags, matching the report',
     pageHtml.includes('>Habit flags fired</span>'));
   check('layout: What\'s Cooking wears the blue label, the specials headline and the herd-flag intro',
