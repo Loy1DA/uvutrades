@@ -103,7 +103,16 @@ server caches pool lookups 24h and candle series 30 min, and fetches
 only for tokens the desk holds, opened, or lists in the fallback
 screener (the 16 tokens of `TOKEN_MAP` — candle coverage is limited
 to that set; a token GeckoTerminal can't resolve to a pool simply
-gets no candle judgement, never a guessed one).
+gets no candle judgement, never a guessed one). Two production
+findings from deploy day (2026-12-12): GT's Cloudflare layer refuses
+the production host's default fetch signature — the calls carry a
+browser UA + JSON Accept, which restored service; and the keyless
+quota is per-IP, so on a shared datacenter egress some tokens
+intermittently miss their candle fetch (SOL verified live in
+production; BONK missed repeatedly under test bursts while serving
+168 candles from a residential IP). Failures are negatively cached
+for only 5 minutes and retry on their own; a missed fetch means no
+judgement for that pass, never a guessed one.
 
 ### RugCheck — the safety layer (never a gate)
 
