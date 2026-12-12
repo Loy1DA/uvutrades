@@ -90,7 +90,7 @@ function makeElement(id, registry) {
   return el;
 }
 
-function buildContext(seed) {
+function buildContext(seed, opts = {}) {
   const registry = new Map();
   const getEl = (id) => {
     if (!registry.has(id)) registry.set(id, makeElement(id, registry));
@@ -114,7 +114,7 @@ function buildContext(seed) {
     },
     fetch: (url, opts) => fetchImpl(url, opts),
     alert: () => {},
-    confirm: () => true,
+    confirm: () => opts.confirm !== false,
     document: {
       hidden: false,
       body: makeElement('body', registry),
@@ -1926,6 +1926,93 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   tV4.run('renderAccount(); renderPositions(); renderLog();');
   check('spec: a normal account shows its $10,000',
     tV4.getEl('stat-cash').textContent === '$10,000.00');
+
+  // ---- sample history: one click builds a full, engine-graded report ----
+  // The seed replays a scripted week through the real flag engine, so
+  // these checks pin the REPORT it produces, not just the row count:
+  // the score and its deductions, the You vs You delta, one of each
+  // headline flag, the three patterns the week is built to trip, and
+  // cash/realized footing against the log's own math.
+  const tS = buildContext();
+  const runS = tS.run, gS = tS.getEl;
+  gS('sample-btn')._handlers.click();
+  check('sample: seeds 24 opens and 17 closes',
+    runS("state.log.filter((e) => e.type === 'open').length") === 24 &&
+    runS("state.log.filter((e) => e.type === 'close').length") === 17);
+  check('sample: includes partial exits',
+    runS('state.log.filter((e) => e.type === "close" && e.sellPct && e.sellPct < 100).length') === 2);
+  check('sample: account is marked as sample, and the card says so',
+    runS('state.sample') === true &&
+    gS('sample-note').textContent.includes('Sample history loaded') &&
+    !gS('sample-note').classList.contains('hidden'));
+  check('sample: seven positions stay open', runS('state.positions.length') === 7);
+  check('sample: cash foots against the log (start - opens + close proceeds)',
+    Math.abs(runS('state.cash') - runS('10000 - state.log.reduce((s, e) => s + (e.type === "open" ? e.sizeUsd : -e.sizeUsd), 0)')) < 0.001);
+  check('sample: realized P&L foots against the closes',
+    Math.abs(runS('state.realized') - runS('state.log.filter((e) => e.type === "close").reduce((s, e) => s + e.pnl, 0)')) < 0.001);
+  const repS = runS('habitReport()');
+  check('sample: habit score is 60 with deductions printed',
+    repS.score && repS.score.value === 60 && repS.score.deductions.length === 8 &&
+    gS('habit-report').innerHTML.includes('score-big">60<'));
+  check('sample: You vs You shows the later stretch improving (+8)',
+    repS.uvu && repS.uvu.recent === 84 && repS.uvu.prior === 76 && repS.uvu.delta === 8 &&
+    gS('habit-report').innerHTML.includes('You vs You:'));
+  const flagCount = (label) => { const f = repS.flagsByType.find((x) => x.type === label); return f ? f.count : 0; };
+  check('sample: the scripted flags all fired (revenge, chasing green, herd, top, bottom, averaging down)',
+    flagCount('Revenge trades') === 1 && flagCount('Chasing green') === 1 &&
+    flagCount('Herd checks') === 1 && flagCount('Bought the top') === 1 &&
+    flagCount('Sold the bottom') === 1 && flagCount('Averaging down') === 1);
+  check('sample: sizing up after a loss fired on the revenge, chase and martingale trades',
+    flagCount('Sizing up after a loss') === 3 && repS.flagsTotal === 9);
+  check('sample: disposition, tilt and martingale patterns all fire (pace does not)',
+    !!(repS.disposition && repS.tilt && repS.martingale) && repS.pace === null);
+  check('sample: exit plans judged — 3 on plan, 1 past target',
+    repS.planVerdicts.judged === 4 && repS.planVerdicts.onPlan === 3 && repS.planVerdicts.pastTarget === 1);
+  check('sample: stated plans on 8 opens, 18 clean trades',
+    repS.plannedOpens === 8 && repS.cleanTrades === 18);
+  check('sample: the seeded account is what got saved',
+    runS("localStorage.getItem('uvutrades.v1')").includes('"sample":true'));
+  // Reloading the sample over itself needs no confirm and rebuilds it.
+  gS('sample-btn')._handlers.click();
+  check('sample: reloading over the sample rebuilds the same history',
+    runS('state.log.length') === 41 && runS('habitReport().score.value') === 60);
+  // Reset clears the sample like any other account.
+  gS('reset-btn')._handlers.click();
+  check('sample: reset clears it back to a fresh $10,000 account',
+    runS('state.log.length') === 0 && runS('state.sample') !== true && runS('state.cash') === 10_000 &&
+    gS('sample-note').classList.contains('hidden'));
+
+  // The confirm guard: an account with the visitor's OWN trades is
+  // only replaced on an explicit yes.
+  const ownSave = JSON.stringify({
+    cash: 9500, realized: 0, positions: [],
+    log: [{ ts: 1700000000000, type: 'open', symbol: 'SOL', name: 'Solana', sizeUsd: 500, price: 100, reason: '', exitPlan: '', exitTarget: null, exitStop: null, flags: [] }],
+    lastCloseByCoin: {}, lastFullCloseByCoin: {}, lastClose: null, lastTradeAt: 1700000000000,
+  });
+  const tNo = buildContext({ 'uvutrades.v1': ownSave }, { confirm: false });
+  tNo.getEl('sample-btn')._handlers.click();
+  check('sample: a declined confirm leaves the visitor\'s own trades untouched',
+    tNo.run('state.log.length') === 1 && tNo.run('state.sample') !== true && tNo.run('state.cash') === 9500);
+  const tYes = buildContext({ 'uvutrades.v1': ownSave });
+  tYes.getEl('sample-btn')._handlers.click();
+  check('sample: an accepted confirm replaces the account with the sample',
+    tYes.run('state.log.length') === 41 && tYes.run('state.sample') === true);
+
+  // ---- share cards + What's Cooking default state (static page) ----
+  const pageHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  check('og: Open Graph tags complete (title, description, type, url, image)',
+    pageHtml.includes('property="og:title"') && pageHtml.includes('property="og:description"') &&
+    pageHtml.includes('property="og:type" content="website"') &&
+    pageHtml.includes('property="og:url" content="https://paper-desk-tc1w.onrender.com/"') &&
+    pageHtml.includes('property="og:image" content="https://paper-desk-tc1w.onrender.com/og-card.png"'));
+  check('og: X card tags complete (summary_large_image, title, description, image)',
+    pageHtml.includes('name="twitter:card" content="summary_large_image"') &&
+    pageHtml.includes('name="twitter:title"') && pageHtml.includes('name="twitter:description"') &&
+    pageHtml.includes('name="twitter:image" content="https://paper-desk-tc1w.onrender.com/og-card.png"'));
+  check('og: the card image ships in public/ where the server serves it',
+    fs.existsSync(path.join(__dirname, '..', 'public', 'og-card.png')));
+  check("cooking: the What's Cooking panel renders open by default",
+    pageHtml.includes('<details class="cooking-details" open>'));
 
   console.log(`\nAll ${passed} checks passed.`);
 })().catch((err) => { console.error(err.message || err); process.exit(1); });

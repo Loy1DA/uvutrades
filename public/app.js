@@ -1107,6 +1107,7 @@ function renderPatterns() {
 
 function renderLog() {
   const list = document.getElementById('log-list');
+  renderSampleNote();
   document.getElementById('export-json-btn').disabled = !state.log.length;
   document.getElementById('export-csv-btn').disabled = !state.log.length;
   renderLogMix();
@@ -2144,6 +2145,253 @@ for (const [viewId, sort] of [['view-cap', 'cap'], ['view-gainers', 'gainers'], 
 document.getElementById('reset-btn').addEventListener('click', () => {
   if (!confirm('Reset the paper account and clear the decision log?')) return;
   state = defaultState(); save('reset');
+  renderAccount(); renderPositions(); renderLog();
+});
+
+// ---------------- sample history ----------------
+// A scripted week of paper trading (24 opens, 17 closes) so a
+// first-time visitor can see a full Habit Report — score, deductions,
+// You vs You, patterns — without making two dozen trades first. It is
+// built by REPLAYING the script through the same flag engine and the
+// same state mutations a real confirm performs (computeOpenFlags /
+// computeCloseFlags / planVerdictFor, cash and lots and last-close
+// trackers updated exactly as in runConfirm), against scripted market
+// snapshots. Every flag text and deduction in the report is therefore
+// the engine's own output, and the prices — plausible for each token —
+// are self-consistent inside the log's math: cash, realized P&L and
+// hold times all foot. The account is marked (state.sample) and the
+// Habit Report card says so; Reset paper account clears it like any
+// other account.
+const SAMPLE_COINS = {
+  bitcoin:      { symbol: 'BTC',  name: 'Bitcoin',       start: 98500,  chg: 1.0, spark: [93000, 104500] },
+  solana:       { symbol: 'SOL',  name: 'Solana',        start: 142.50, chg: 1.6, spark: [128, 172] },
+  ethereum:     { symbol: 'ETH',  name: 'Ethereum',      start: 3120,   chg: 1.4, spark: [2980, 3520] },
+  'avalanche-2': { symbol: 'AVAX', name: 'Avalanche',     start: 38.20,  chg: 1.2, spark: [33.5, 41] },
+  chainlink:    { symbol: 'LINK', name: 'Chainlink',     start: 21.80,  chg: 1.5, spark: [19.5, 24.1] },
+  polkadot:     { symbol: 'DOT',  name: 'Polkadot',      start: 7.15,   chg: 0.6, spark: [6.55, 7.9] },
+  uniswap:      { symbol: 'UNI',  name: 'Uniswap',       start: 13.20,  chg: 0.9, spark: [11.8, 14.2] },
+  near:         { symbol: 'NEAR', name: 'Near Protocol', start: 5.30,   chg: 1.1, spark: [4.9, 5.9] },
+  aave:         { symbol: 'AAVE', name: 'Aave',          start: 168,    chg: 1.8, spark: [152, 184] },
+  dogecoin:     { symbol: 'DOGE', name: 'Dogecoin',      start: 0.31,   chg: 2.2, spark: [0.27, 0.36] },
+  ripple:       { symbol: 'XRP',  name: 'XRP',           start: 2.28,   chg: 1.7, spark: [2.02, 2.38] },
+  cardano:      { symbol: 'ADA',  name: 'Cardano',       start: 0.94,   chg: 1.0, spark: [0.88, 1.02] },
+};
+// The week, in order. `at` is minutes after the first trade. The early
+// trades are the messy ones (a revenge trade six minutes after a losing
+// close, a tilt burst, a martingale ladder, a herd buy); the later
+// stretch is cleaner, so You vs You shows a trader improving.
+const SAMPLE_SCRIPT = [
+  { at: 0,    open: 'solana',      price: 142.50, size: 1200, target: 20, stop: 10, reason: 'Following my plan', chg: 2.1 },
+  { at: 40,   close: 'solana',     price: 168.90, pct: 100 },
+  { at: 180,  open: 'avalanche-2', price: 38.20,  size: 900,  chg: 3.0 },
+  { at: 480,  close: 'avalanche-2', price: 35.10, pct: 100 },
+  { at: 486,  open: 'avalanche-2', price: 35.60,  size: 1500, reason: 'Gut feeling', chg: -1.5, spark: [32.4, 38.6] },
+  { at: 2046, close: 'avalanche-2', price: 33.40, pct: 100 },
+  { at: 2050, open: 'chainlink',   price: 22.40,  size: 1900, chg: 15.5, btc: 1.0 },
+  { at: 2230, open: 'ethereum',    price: 3120,   size: 1100, target: 25, stop: 12, reason: 'Following my plan', chg: 1.8 },
+  { at: 2410, close: 'chainlink',  price: 20.10,  pct: 100 },
+  { at: 2418, open: 'uniswap',     price: 13.20,  size: 350,  chg: 0.5 },
+  { at: 2425, open: 'near',        price: 5.30,   size: 420,  chg: 1.2 },
+  { at: 2434, open: 'aave',        price: 168,    size: 500,  reason: 'Gut feeling', chg: 2.4 },
+  { at: 2600, open: 'polkadot',    price: 7.15,   size: 700,  reason: 'News', chg: 0.8 },
+  { at: 2620, close: 'near',       price: 6.05,   pct: 100 },
+  { at: 2974, close: 'aave',       price: 159.30, pct: 100 },
+  { at: 2986, open: 'bitcoin',     price: 97400,  size: 300,  chg: 0.9 },
+  { at: 3346, close: 'bitcoin',    price: 95900,  pct: 100 },
+  { at: 3355, open: 'ethereum',    price: 3260,   size: 520,  chg: 2.2 },
+  { at: 3400, close: 'uniswap',    price: 12.40,  pct: 100 },
+  { at: 3435, open: 'polkadot',    price: 6.60,   size: 650,  chg: -2.0 },
+  { at: 5500, close: 'ethereum',   price: 3090,   pct: 100 },
+  { at: 5507, open: 'solana',      price: 151.20, size: 840,  chg: 1.6, spark: [138, 169] },
+  { at: 5600, open: 'dogecoin',    price: 0.32,   size: 600,  reason: 'Just trying it', chg: 6.0, btc: 2.0, trending: 2 },
+  { at: 5750, open: 'ripple',      price: 2.35,   size: 800,  chg: 3.1 },
+  { at: 6020, close: 'dogecoin',   price: 0.371,  pct: 50 },
+  { at: 6100, close: 'solana',     price: 163.50, pct: 100 },
+  { at: 6320, close: 'dogecoin',   price: 0.358,  pct: 100 },
+  { at: 6590, close: 'ripple',     price: 2.05,   pct: 100 },
+  { at: 6700, open: 'cardano',     price: 0.94,   size: 550,  target: 15, stop: 8, reason: 'Following my plan', chg: 1.4 },
+  { at: 6900, open: 'bitcoin',     price: 99800,  size: 950,  target: 18, stop: 9, reason: 'Following my plan', chg: 1.1 },
+  { at: 7360, close: 'cardano',    price: 1.085,  pct: 25 },
+  { at: 7420, open: 'chainlink',   price: 21.30,  size: 750,  target: 20, stop: 10, reason: 'Following my plan', chg: 1.9, spark: [19.8, 23.4] },
+  { at: 7600, open: 'solana',      price: 158.40, size: 680,  reason: 'News', chg: 2.6, spark: [141, 174] },
+  { at: 7960, close: 'solana',     price: 166.20, pct: 100 },
+  { at: 7990, close: 'chainlink',  price: 25.90,  pct: 100 },
+  { at: 8100, open: 'ethereum',    price: 3310,   size: 720,  target: 22, stop: 11, reason: 'Following my plan', chg: 1.3 },
+  { at: 8300, open: 'avalanche-2', price: 36.90,  size: 480,  chg: 0.7, spark: [34.2, 39.8] },
+  { at: 8400, close: 'polkadot',   price: 6.75,   pct: 100 },
+  { at: 8500, open: 'near',        price: 5.85,   size: 610,  target: 20, stop: 10, reason: 'Following my plan', chg: 1.0, spark: [5.1, 6.3] },
+  { at: 8560, open: 'uniswap',     price: 12.75,  size: 540,  reason: 'News', chg: 1.5, spark: [11.6, 13.9] },
+  { at: 8620, open: 'aave',        price: 171.50, size: 590,  target: 25, stop: 12, reason: 'Following my plan', chg: 2.0 },
+];
+// Where each still-open token "is" when the visitor arrives — the
+// positions table prices them from here (labeled last known, as for
+// any token outside the loaded list).
+const SAMPLE_FINAL_PRICES = { cardano: 1.02, bitcoin: 100450, ethereum: 3345, 'avalanche-2': 37.40, near: 5.92, uniswap: 12.90, aave: 173.20 };
+
+function buildSampleHistory() {
+  const MIN = 60_000;
+  const now = Date.now();
+  const t0 = now - 8640 * MIN; // first trade six days ago; the last lands 20 minutes before the click
+  const saved = { state, markets, marketsBenchmark, marketsFetchedAt, trendingCoinIds, trendingRank };
+  const simPrices = {};
+  for (const [id, meta] of Object.entries(SAMPLE_COINS)) simPrices[id] = meta.start;
+
+  // The market as the script says it stands at one step: every known
+  // token at its current scripted price, the traded token carrying the
+  // step's 24h change and (when given) its own 7-day range.
+  const simMarkets = (step) => {
+    const tradedId = step.open || step.close;
+    return Object.keys(SAMPLE_COINS).map((id) => {
+      const meta = SAMPLE_COINS[id];
+      const range = id === tradedId && step.spark ? step.spark : meta.spark;
+      const lo = range[0], hi = range[1];
+      return {
+        id, symbol: meta.symbol, name: meta.name,
+        current_price: simPrices[id],
+        price_change_percentage_24h: id === tradedId && step.chg != null ? step.chg : meta.chg,
+        total_volume: 1_000_000, market_cap: 10_000_000, market_cap_rank: 1, image: '',
+        sparkline_in_7d: { price: [lo, lo + (hi - lo) * 0.35, hi, lo + (hi - lo) * 0.65] },
+      };
+    });
+  };
+  const simContext = (step) => {
+    markets = simMarkets(step);
+    marketsBenchmark = step.btc != null ? step.btc : 1.0;
+    trendingCoinIds = step.trending ? new Set([step.open]) : new Set();
+    trendingRank = step.trending ? new Map([[step.open, step.trending]]) : new Map();
+  };
+
+  // One scripted buy, mutated exactly as runConfirm's open does.
+  const simOpen = (step) => {
+    const at = t0 + step.at * MIN;
+    simPrices[step.open] = step.price;
+    simContext(step);
+    const meta = SAMPLE_COINS[step.open];
+    const coin = markets.find((m) => m.id === step.open);
+    const flags = computeOpenFlags(coin, at, step.size);
+    const qty = step.size / step.price;
+    const spark = sparkPrices(coin);
+    const weekHigh = spark.length ? Math.max(...spark) : null;
+    const weekLow = spark.length ? Math.min(...spark) : null;
+    const exitTarget = step.target != null ? step.target / 100 : null;
+    const exitStop = step.stop != null ? -step.stop / 100 : null;
+    const exitPlan = exitPlanText(exitTarget, exitStop);
+    const reason = step.reason || '';
+    const existing = state.positions.find((x) => x.coinId === step.open);
+    if (existing) {
+      existing.entryPrice = (existing.qty * existing.entryPrice + step.size) / (existing.qty + qty);
+      existing.qty += qty;
+      if (reason) existing.reason = reason;
+      if (weekHigh != null) { existing.weekHigh = weekHigh; existing.weekLow = weekLow; }
+      existing.lastPrice = step.price;
+      if (!Array.isArray(existing.lots) || !existing.lots.length) {
+        existing.lots = [{ ts: existing.openedAt, qty: existing.qty - qty, price: existing.entryPrice }];
+      }
+      existing.lots.push({ ts: at, qty, price: step.price });
+    } else {
+      state.positions.push({
+        id: 'pos_sample_' + step.at.toString(36), coinId: step.open, symbol: meta.symbol, name: meta.name,
+        qty, entryPrice: step.price, openedAt: at, reason, exitPlan, exitTarget, exitStop, flags,
+        weekHigh, weekLow, lastPrice: step.price, lastPriceAt: at,
+        lots: [{ ts: at, qty, price: step.price }],
+      });
+    }
+    state.cash -= step.size;
+    state.log.push({ ts: at, type: 'open', symbol: meta.symbol, name: meta.name, sizeUsd: step.size, price: step.price, reason, exitPlan, exitTarget, exitStop, flags, slot: null, slotCached: false, wallet: walletKey });
+    state.lastTradeAt = at;
+  };
+
+  // One scripted sell (full or partial), mutated exactly as
+  // runConfirm's close does — FIFO lots and all.
+  const simClose = (step) => {
+    const at = t0 + step.at * MIN;
+    simPrices[step.close] = step.price;
+    simContext(step);
+    const p = state.positions.find((x) => x.coinId === step.close);
+    if (!p) throw new Error(`sample script: no open position for ${step.close}`);
+    const pctSold = step.pct;
+    const sellQty = pctSold >= 100 ? p.qty : p.qty * (pctSold / 100);
+    const proceeds = sellQty * step.price;
+    const pnl = (step.price - p.entryPrice) * sellQty;
+    const flags = computeCloseFlags(p, step.price);
+    state.cash += proceeds;
+    state.realized += pnl;
+    state.lastCloseByCoin[p.coinId] = { ts: at, pnl };
+    state.lastClose = { ts: at, pnl, sizeUsd: sellQty * p.entryPrice };
+    if (pctSold >= 100) state.lastFullCloseByCoin[p.coinId] = { ts: at, pnl };
+    const exitTarget = p.exitTarget != null && Number.isFinite(p.exitTarget) ? p.exitTarget : null;
+    const exitStop = p.exitStop != null && Number.isFinite(p.exitStop) ? p.exitStop : null;
+    let exitPlan = exitPlanText(exitTarget, exitStop);
+    if (exitTarget == null && exitStop == null && isLegacyPlan(p)) exitPlan = String(p.exitPlan).trim();
+    const planVerdict = planVerdictFor(exitTarget, exitStop, p.entryPrice ? pnl / (sellQty * p.entryPrice) : 0);
+    if (!Array.isArray(p.lots) || !p.lots.length) p.lots = [{ ts: p.openedAt, qty: p.qty, price: p.entryPrice }];
+    let toConsume = sellQty;
+    let weightedHold = 0;
+    while (toConsume > 1e-12 && p.lots.length) {
+      const lot = p.lots[0];
+      const take = Math.min(lot.qty, toConsume);
+      weightedHold += take * (at - lot.ts);
+      lot.qty -= take;
+      toConsume -= take;
+      if (lot.qty <= 1e-12) p.lots.shift();
+    }
+    const holdMs = sellQty > 0 ? weightedHold / sellQty : at - p.openedAt;
+    state.log.push({ ts: at, type: 'close', symbol: p.symbol, name: p.name, sizeUsd: proceeds, price: step.price, reason: '', exitPlan, exitTarget, exitStop, pnl, holdMs, flags, planVerdict, sellPct: pctSold, openReasonCat: reasonCategory(p.reason), slot: null, slotCached: false, wallet: walletKey });
+    if (pctSold >= 100) {
+      state.positions = state.positions.filter((x) => x.id !== p.id);
+    } else {
+      p.qty -= sellQty;
+    }
+    state.lastTradeAt = at;
+  };
+
+  try {
+    state = defaultState();
+    state.sample = true;
+    marketsFetchedAt = now;
+    for (const step of SAMPLE_SCRIPT) {
+      if (step.open) simOpen(step); else simClose(step);
+    }
+    for (const p of state.positions) {
+      if (SAMPLE_FINAL_PRICES[p.coinId] != null) p.lastPrice = SAMPLE_FINAL_PRICES[p.coinId];
+      p.lastPriceAt = now;
+    }
+    return state;
+  } finally {
+    // The build ran on swapped globals; the visitor's real account and
+    // market view come back exactly as they were, win or lose.
+    state = saved.state;
+    markets = saved.markets;
+    marketsBenchmark = saved.marketsBenchmark;
+    marketsFetchedAt = saved.marketsFetchedAt;
+    trendingCoinIds = saved.trendingCoinIds;
+    trendingRank = saved.trendingRank;
+  }
+}
+
+// The sample marker, on the Habit Report card where the sample does
+// its work. Called from renderLog, so it tracks every load, trade,
+// sample load and reset.
+function renderSampleNote() {
+  const el = document.getElementById('sample-note');
+  if (!el) return;
+  const on = state.sample === true;
+  el.textContent = on
+    ? 'Sample history loaded — a scripted week of example trades, graded by the same engine, so you can see a full report before making your own. They are not your trades: Reset paper account (top of the page) clears them and starts a fresh $10,000 account.'
+    : '';
+  el.classList.toggle('hidden', !on);
+}
+
+document.getElementById('sample-btn').addEventListener('click', () => {
+  // Replacing an account the visitor actually traded on takes an
+  // explicit yes; a fresh account (or the sample itself) just loads.
+  if (state.log.length && state.sample !== true &&
+      !confirm('Load the sample history? It replaces the trades, positions and cash on this account in this browser.')) return;
+  let built = null;
+  try { built = buildSampleHistory(); } catch { built = null; }
+  if (!built) { alert('The sample history could not be built — your account was left as it is.'); return; }
+  state = built;
+  save('reset');
   renderAccount(); renderPositions(); renderLog();
 });
 

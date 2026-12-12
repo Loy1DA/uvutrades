@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="UvU Trades is a paper-trading screener and decision log.">
+<meta property="og:title" content="UvU Trades — Paper-Trading Screener + Decision Log">
+<meta property="og:description" content="Paper trading that grades your habits, not your P&L. UvU Trades measures timing, sizing and exits from what you do — revenge trades, chasing green, sizing up — with every flag printing its evidence.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://paper-desk-tc1w.onrender.com/">
+<meta property="og:image" content="https://paper-desk-tc1w.onrender.com/og-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="UvU Trades — Paper-Trading Screener + Decision Log">
+<meta name="twitter:description" content="Paper trading that grades your habits, not your P&L. UvU Trades measures timing, sizing and exits from what you do — revenge trades, chasing green, sizing up — with every flag printing its evidence.">
+<meta name="twitter:image" content="https://paper-desk-tc1w.onrender.com/og-card.png">
 <title>UvU Trades — Paper-Trading Screener + Decision Log</title>
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -43,8 +52,12 @@
   <section class="card">
     <div class="section-head">
       <h2>Habit report</h2>
-      <button id="copy-report-btn" class="btn btn-ghost btn-small">Copy report</button>
+      <div class="controls">
+        <button id="sample-btn" class="btn btn-ghost btn-small">Load a sample history</button>
+        <button id="copy-report-btn" class="btn btn-ghost btn-small">Copy report</button>
+      </div>
     </div>
+    <p id="sample-note" class="muted small hidden"></p>
     <div id="habit-report">
       <p class="muted">Make a few trades — your report builds itself from what you do.</p>
     </div>
@@ -125,7 +138,7 @@
 
 
   <section class="card">
-    <details class="cooking-details">
+    <details class="cooking-details" open>
       <summary><strong>What's Cooking</strong> — what people are searching for — not what to buy</summary>
       <p id="cooking-source" class="source-line">Checking the kitchen…</p>
       <div id="cooking-list" class="cooking-list">
