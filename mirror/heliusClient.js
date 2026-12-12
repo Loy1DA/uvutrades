@@ -188,21 +188,30 @@ function createHeliusClient({
   /** Extend the memo until it covers `fromSec` or history is exhausted. */
   async function ensureCoverage(address, fromSec, { signal } = {}) {
     let m = memo.get(address);
-    if (!m) { m = { rows: [], coveredFrom: Infinity, exhausted: false, lastSig: null }; memo.set(address, m); }
+    // Walk boundary: a memo entry is created exactly once, when a wallet's
+    // walk begins. The MAX_SCAN budget lives ON the entry (m.scanned), not
+    // on the client — the client is created once at server startup, so a
+    // client-wide counter starved every later wallet once 2,000 txs had
+    // been scanned across ALL wallets ever served. Per-entry, each new
+    // wallet walk gets its full budget; an existing entry keeps its count
+    // (and its capped flag) so the memo's resume behaviour is unchanged.
+    if (!m) { m = { rows: [], coveredFrom: Infinity, exhausted: false, lastSig: null, scanned: 0, capped: false }; memo.set(address, m); }
     while (!m.exhausted && m.coveredFrom > fromSec) {
       const q = new URLSearchParams({ 'api-key': apiKey, type: 'SWAP', limit: String(PAGE_LIMIT) });
       if (m.lastSig) q.set('before', m.lastSig);
       const page = await getJson(`${base}/v0/addresses/${address}/transactions?${q}`, { signal });
       if (!Array.isArray(page)) throw heliusError('UPSTREAM_ERROR', 'unexpected Helius payload');
       if (!page.length) { m.exhausted = true; break; }
-      stats.scanned += page.length;
+      stats.scanned += page.length; // cumulative diagnostic only — never the budget
+      m.scanned += page.length;
       for (const tx of page) {
         const row = await convertTx(tx, address, { signal });
         if (row) m.rows.push(row);
         if (typeof tx.timestamp === 'number' && tx.timestamp < m.coveredFrom) m.coveredFrom = tx.timestamp;
         m.lastSig = tx.signature;
       }
-      if (page.length < PAGE_LIMIT || stats.scanned >= MAX_SCAN) { m.exhausted = true; }
+      if (page.length < PAGE_LIMIT) { m.exhausted = true; } // history genuinely ended
+      else if (m.scanned >= MAX_SCAN) { m.exhausted = true; m.capped = true; } // budget stopped the walk short
     }
     return m;
   }
@@ -220,7 +229,13 @@ function createHeliusClient({
     const offset = cursor != null ? Number(cursor) : 0;
     const rows = inWindow.slice(offset, offset + perPage);
     const nextCursor = offset + perPage < inWindow.length ? String(offset + perPage) : null;
-    return { rows, nextCursor, ms: Date.now() - started };
+    // Honest exhaustion: when this walk's scan budget stopped it before it
+    // covered the requested window, say so — fetchWindow turns this into
+    // PARTIAL / CAP_REACHED instead of a READY that claims full coverage.
+    // A capped walk whose scanned rows DO cover the request is not flagged:
+    // nothing the caller asked for is missing.
+    const scanCapped = Boolean(m.capped && m.coveredFrom > (from != null ? from : 0));
+    return { rows, nextCursor, ms: Date.now() - started, scanCapped };
   }
 
   return { available, unavailableReason, fetchTradesPage, _stats: stats, _source: 'Helius' };

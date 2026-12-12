@@ -17,6 +17,7 @@
 
 const feeds = require('../feeds');
 const { createHeliusClient, decStr } = require('../mirror/heliusClient');
+const { fetchWindow } = require('../mirror/fetchWindow');
 const { createMirrorService } = require('../mirror/service');
 const { MirrorError } = require('../mirror/errors');
 const { normalise, liOf } = require('../mirror/normalise');
@@ -228,6 +229,78 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
     let e; try { await noKey.fetchTradesPage(WALLET, { from: 1, to: 2 }); } catch (err) { e = err; }
     check('helius client: no key → unavailable and PLAN_UNAVAILABLE (the fallback stays silently off)',
       noKey.available === false && e instanceof MirrorError && e.code === 'PLAN_UNAVAILABLE');
+  }
+
+  // ---------- mirror/heliusClient: MAX_SCAN is per-walk, exhaustion is honest ----------
+  // Regression for the audit blocker: the scan counter used to live on the
+  // client instance (created once at startup) and never reset, so after
+  // 2,000 txs scanned across ALL wallets, every later walk truncated to a
+  // single page yet reported READY. The mock below serves paged Helius
+  // history (100/page, `before` cursor) generated per address.
+  const WALLET2 = BONK; // any valid 32-byte base58 address serves as wallet #2
+  const makeScanFetch = (sizes, cleanEvery = 1) => {
+    const calls = new Map(); // address → Helius history pages served
+    const fetchImpl = async (url) => {
+      const u = new URL(String(url));
+      if (u.hostname === 'coins.llama.fi') return okJson({ coins: {} });
+      const address = u.pathname.split('/')[3];
+      calls.set(address, (calls.get(address) || 0) + 1);
+      const before = u.searchParams.get('before');
+      const start = before ? Number(before.split('-').pop()) + 1 : 0;
+      const total = sizes[address] || 0;
+      const page = [];
+      for (let i = start; i < Math.min(start + 100, total); i++) {
+        const clean = i % cleanEvery === 0;
+        page.push(tx(`${address.slice(0, 4)}-${i}`, T0 - i * 60, { tokenTransfers: clean ? [
+          { fromUserAccount: address, mint: USDC, tokenAmount: 10 },
+          { toUserAccount: address, mint: BONK, tokenAmount: 5 },
+        ] : [ // complex (multi-mint out): scanned and counted, never converted to a row
+          { fromUserAccount: address, mint: BONK, tokenAmount: 1 },
+          { fromUserAccount: address, mint: JUP, tokenAmount: 1 },
+          { toUserAccount: address, mint: USDC, tokenAmount: 10 },
+        ] }));
+      }
+      return okJson(page);
+    };
+    return { fetchImpl, calls };
+  };
+  const collectAll = async (client, address) => {
+    let cursor = null; let total = 0; let first; let last;
+    do {
+      const p = await client.fetchTradesPage(address, { from: T0 - 90 * DAY, to: T0, cursor });
+      if (!first) first = p;
+      last = p; total += p.rows.length; cursor = p.nextCursor;
+    } while (cursor != null);
+    return { total, first, last };
+  };
+  {
+    // Test A: two sequential walks through the SAME client instance. The
+    // first walk burns its whole 2,000-tx budget (2,500 waiting); the
+    // second wallet's walk must still get a full budget of its own.
+    const { fetchImpl, calls } = makeScanFetch({ [WALLET]: 2500, [WALLET2]: 1500 });
+    const client = createHeliusClient({ apiKey: 'test-key', fetchImpl, base: 'https://helius.test', llamaBase: 'https://coins.llama.fi' });
+    const w1 = await collectAll(client, WALLET);
+    check('helius scan budget (Test A): the first walk stops at its own 2000-tx budget (20 pages, 2000 rows kept)',
+      w1.total === 2000 && calls.get(WALLET) === 20);
+    check('helius scan budget (Test A): the budget-stopped first walk flags scanCapped, not full coverage',
+      w1.first.scanCapped === true && w1.last.scanCapped === true);
+    const w2 = await collectAll(client, WALLET2);
+    check('helius scan budget (Test A): a second wallet through the same client still walks fully — all 1500 rows, not one truncated page',
+      w2.total === 1500 && calls.get(WALLET2) === 16); // 15 full pages + the empty page that proves natural end of history
+    check('helius scan budget (Test A): the fully-walked second wallet is NOT flagged capped',
+      w2.last.scanCapped === false);
+  }
+  {
+    // Test B: one walk that hits the 2,000 budget mid-way. Only every 20th
+    // tx converts, so the walk keeps 100 rows — far under fetchWindow's
+    // 300-row cap; any CAP_REACHED here can only come from the scan budget.
+    const { fetchImpl } = makeScanFetch({ [WALLET]: 2500 }, 20);
+    const client = createHeliusClient({ apiKey: 'test-key', fetchImpl, base: 'https://helius.test', llamaBase: 'https://coins.llama.fi' });
+    const f = await fetchWindow(client, WALLET, { now: T0 * 1000 });
+    check('helius scan budget (Test B): a walk stopped by the scan budget reports PARTIAL / CAP_REACHED, never READY-complete',
+      f.state === 'PARTIAL' && f.reasonCode === 'CAP_REACHED');
+    check('helius scan budget (Test B): the cap is the scan budget, not the row cap — only the 100 converted rows are kept',
+      f.rowCount === 100 && f.cap && f.cap.maxRows === 300);
   }
 
   // ---------- mirror/service: the failover rule ----------

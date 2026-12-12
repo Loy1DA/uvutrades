@@ -17,6 +17,10 @@
  * reasonCode: null|WALLET_EMPTY|CAP_REACHED|PAGE_FAILED (§11.5),
  * reasonText (WALLET_EMPTY only), error? ({code,reason}: PAGE_FAILED, or the
  * whole ERROR), cap?, boundaryTx? (PARTIAL only, see normalise C-5/C-8) }.
+ * A page may also carry `scanCapped` (a client-side scan budget, e.g. the
+ * Helius fallback's MAX_SCAN, stopped the walk before the window was
+ * covered): the walk then ends PARTIAL/CAP_REACHED on that same vocabulary,
+ * never READY.
  * No sentence is built here: the cap string is the FE's (§11.9).
  * ABORTED (caller's signal fired): rows are discarded, nothing is returned.
  * Anomalous rows are requested [C-2] and count toward the cap.
@@ -55,6 +59,13 @@ async function fetchWindow(client, address, {
     ? { from: rows[rows.length - 1].attributes.block_timestamp, to: rows[0].attributes.block_timestamp }
     : null);
   const done = (state, extra = {}) => ({ state, rows, pages, rowCount: rows.length, window, range: range(), reasonCode: null, ...extra });
+  // The one capped shape (§11.5): PARTIAL + CAP_REACHED + cap fields. Used
+  // for the row cap below and for a client whose own scan budget stopped
+  // its walk short (page.scanCapped — the Helius fallback's MAX_SCAN).
+  const cappedDone = () => {
+    const r = range();
+    return done('PARTIAL', { reasonCode: REASON.CAP_REACHED, cap: { maxRows, from: r ? r.from : window.from, to: r ? r.to : window.to }, boundaryTx: boundary() });
+  };
   // The oldest kept row's tx may have lost older legs on an unread page.
   const boundary = () => (rows.length ? rows[rows.length - 1].attributes.tx_hash : null);
   const aborted = () => ({ state: 'ABORTED', rows: [], pages, rowCount: 0, window, range: null, reasonCode: null });
@@ -91,10 +102,15 @@ async function fetchWindow(client, address, {
       if (onProgress) onProgress({ pages, rows: Math.min(rows.length, maxRows) });
 
       if (overflow || (rows.length >= maxRows && page.nextCursor != null && added > 0)) {
-        const r = range();
-        return done('PARTIAL', { reasonCode: REASON.CAP_REACHED, cap: { maxRows, from: r.from, to: r.to }, boundaryTx: boundary() });
+        return cappedDone();
       }
-      if (page.nextCursor == null) break; // chunk exhausted → walk the next older chunk (at the cap exactly, an older row there still trips the overflow above; none anywhere ⇒ READY)
+      if (page.nextCursor == null) {
+        // The chunk's slices are done. If the client's scan budget (not the
+        // end of history) stopped the walk, the window is NOT covered:
+        // report CAP_REACHED, never a READY that claims completeness.
+        if (page.scanCapped) return cappedDone();
+        break; // chunk exhausted → walk the next older chunk (at the cap exactly, an older row there still trips the overflow above; none anywhere ⇒ READY)
+      }
       if (seenCursors.has(page.nextCursor) || pages >= maxPages) {
         return stopWith(new MirrorError('UPSTREAM_ERROR', 'CoinGecko paging did not end'));
       }
