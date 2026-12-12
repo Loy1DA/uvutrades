@@ -9,6 +9,7 @@ const pe = require('./paperEngine');
 
 const RUN_TYPES = Object.freeze(['Revenge trades', 'Rapid re-entries', 'Sizing up after a loss', 'Sizing up after a win', 'Averaging down']);
 const OFF = Object.freeze([
+  { type: 'Stop breach', wq: null, reason: "Needs the position's stored stop plan judged against the hourly candle path (the desk runs the same detector over GeckoTerminal candles); wallet trades carry no exit plan, so there is no stop to breach." },
   { type: 'Bought the top', wq: 'WQ-05', reason: "Needs the token's 7-day high at the time of the buy; wallet trades carry no price series." },
   { type: 'Sold the bottom', wq: 'WQ-05', reason: "Needs the token's 7-day low at the time of the sell; wallet trades carry no price series." },
   { type: 'Chasing green', wq: 'WQ-05', reason: "Needs the token's and Bitcoin's 24h change at the time of the trade; neither is in wallet data." },

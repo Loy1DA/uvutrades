@@ -35,7 +35,18 @@
 const DEX_BASE = 'https://api.dexscreener.com';
 const JUP_BASE = 'https://api.jup.ag';
 const LLAMA_BASE = 'https://coins.llama.fi';
+const GT_BASE = 'https://api.geckoterminal.com/api/v2';
+const RUGCHECK_BASE = 'https://api.rugcheck.xyz';
+const PYTH_BASE = 'https://hermes.pyth.network';
+const FNG_URL = 'https://api.alternative.me/fng/?limit=1';
 const FETCH_TIMEOUT_MS = 10_000;
+
+// Pyth price-feed ids (Hermes). BTC/USD and SOL/USD — the only two
+// feeds UvU reads (the benchmark and the strip cross-check).
+const PYTH_FEEDS = Object.freeze({
+  bitcoin: 'e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43',
+  solana: 'ef0d8b6fda2ceba41da15d4095d1da11fb49230eb17121b422a5c7a3c90e4e3c',
+});
 
 // CoinGecko id ↔ Solana mint. Ids verified via CoinGecko search
 // (2026-12-12). Extend here — one line per token.
@@ -65,11 +76,11 @@ const BY_MINT = new Map(TOKEN_MAP.map((t) => [t.mint, t]));
 // positions in BTC/ETH opened while CoinGecko was healthy).
 const LLAMA_ONLY_IDS = Object.freeze(['bitcoin', 'ethereum']);
 
-async function fetchJson(fetchImpl, url, { timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+async function fetchJson(fetchImpl, url, { timeoutMs = FETCH_TIMEOUT_MS, headers = {} } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: ctrl.signal });
+    const res = await fetchImpl(url, { headers: { accept: 'application/json', ...headers }, signal: ctrl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).hostname}`);
     return await res.json();
   } finally {
@@ -205,19 +216,32 @@ async function buildFallbackMarkets({ ids = null, fetchImpl = globalThis.fetch }
     if (missing.length) {
       try { jup = await jupiterPrices(missing, { fetchImpl }); } catch { /* rows without prices are dropped below */ }
     }
-    // Daily-resolution ranges from DeFiLlama, in parallel, per token —
-    // a token whose chart fails simply carries no sparkline (its range
-    // flags stay silent, exactly as for a CoinGecko row with no data).
+    // 7-day ranges, best resolution first: GeckoTerminal HOURLY candles
+    // (CoinGecko's own onchain arm) where it can resolve the token to a
+    // pool, else DeFiLlama DAILY closes. The row carries its resolution
+    // ('hourly' / 'daily') so flags computed from it can label it. A
+    // token with neither carries no sparkline — its range flags stay
+    // silent, exactly as for a CoinGecko row with no data.
     const charts = await Promise.all(wanted.map(async (t) => {
-      try { return await llamaChartPrices(t.mint, { fetchImpl }); } catch { return null; }
+      try {
+        const candles = await geckoTerminalCandles(t.mint, { fetchImpl });
+        if (candles && candles.length >= 2) {
+          return { prices: candles.map((c) => c.close), resolution: 'hourly' };
+        }
+      } catch { /* fall through to the daily reconstruction */ }
+      try {
+        const daily = await llamaChartPrices(t.mint, { fetchImpl });
+        if (daily && daily.length >= 2) return { prices: daily.map((p) => p.price), resolution: 'daily' };
+      } catch { /* no range for this token */ }
+      return null;
     }));
     wanted.forEach((t, i) => {
       const row = fallbackRow(t, dex.get(t.mint), jup.get(t.mint));
       if (!row) return;
       const chart = charts[i];
-      if (chart && chart.length >= 2) {
-        row.sparkline_in_7d = { price: chart.map((p) => p.price) };
-        row.range_resolution = 'daily';
+      if (chart) {
+        row.sparkline_in_7d = { price: chart.prices };
+        row.range_resolution = chart.resolution;
       }
       rows.push(row);
     });
@@ -314,8 +338,279 @@ async function fetchSolanaStatus(endpoints, { fetchImpl = globalThis.fetch, time
   throw lastErr || new Error('no Solana RPC endpoints configured');
 }
 
+// ---------- GeckoTerminal: hourly pool candles (CoinGecko's DEX arm) ----------
+// Keyless public API (api.geckoterminal.com/api/v2), rate-limited to
+// somewhere between single digits and ~30 calls/min — so pool
+// resolution is cached for a day, candles for 30 minutes (an hourly
+// candle only changes once an hour anyway), and candles are fetched
+// per-token ONLY when something needs them: a stop-breach judgment, or
+// the failover range reconstruction above. OHLCV is per POOL: a token
+// is priced by the deepest pool where it is the BASE token (a pool
+// where it is only the quote would price the other side instead).
+const GT_POOL_CACHE_MS = 24 * 3600_000;
+const GT_CANDLE_CACHE_MS = 30 * 60_000;
+const gtPoolCache = new Map();   // mint → { at, pool: address|null }
+const gtCandleCache = new Map(); // mint → { at, candles: [...]|null }
+
+async function gtTopPool(mint, { fetchImpl = globalThis.fetch, base = GT_BASE } = {}) {
+  const hit = gtPoolCache.get(mint);
+  if (hit && Date.now() - hit.at < GT_POOL_CACHE_MS) return hit.pool;
+  let pool = null;
+  try {
+    const j = await fetchJson(fetchImpl, `${base}/networks/solana/tokens/${mint}/pools`);
+    const rows = Array.isArray(j && j.data) ? j.data : [];
+    let best = -1;
+    for (const p of rows) {
+      const rel = p && p.relationships && p.relationships.base_token && p.relationships.base_token.data;
+      if (!rel || rel.id !== `solana_${mint}`) continue; // the token must be the pool's base
+      const reserve = num(p.attributes && p.attributes.reserve_in_usd != null ? Number(p.attributes.reserve_in_usd) : null) || 0;
+      if (p.attributes && p.attributes.address && reserve > best) { best = reserve; pool = p.attributes.address; }
+    }
+  } catch { pool = null; }
+  gtPoolCache.set(mint, { at: Date.now(), pool });
+  return pool;
+}
+
+/**
+ * Hourly candles for one Solana mint, ascending [{ts (ms), open, high,
+ * low, close}] — up to `hours` of them (168 = the 7-day window the
+ * desk judges against). Null when GeckoTerminal cannot resolve the
+ * token to a pool or the call fails: no candles, no judgment, never a
+ * fabricated series.
+ */
+async function geckoTerminalCandles(mint, { fetchImpl = globalThis.fetch, base = GT_BASE, hours = 168 } = {}) {
+  const hit = gtCandleCache.get(mint);
+  if (hit && Date.now() - hit.at < GT_CANDLE_CACHE_MS) return hit.candles;
+  let candles = null;
+  try {
+    const pool = await gtTopPool(mint, { fetchImpl, base });
+    if (pool) {
+      const limit = Math.min(Math.max(Math.round(hours) || 168, 1), 1000);
+      const j = await fetchJson(fetchImpl, `${base}/networks/solana/pools/${pool}/ohlcv/hour?aggregate=1&limit=${limit}&currency=usd`);
+      const list = j && j.data && j.data.attributes && Array.isArray(j.data.attributes.ohlcv_list)
+        ? j.data.attributes.ohlcv_list : [];
+      const rows = list
+        .filter((r) => Array.isArray(r) && r.length >= 5 && num(r[0]) != null)
+        .map((r) => ({ ts: r[0] * 1000, open: num(r[1]), high: num(r[2]), low: num(r[3]), close: num(r[4]) }))
+        .filter((c) => c.open != null && c.high != null && c.low != null && c.close != null)
+        .sort((a, b) => a.ts - b.ts);
+      candles = rows.length >= 2 ? rows : null;
+    }
+  } catch { candles = null; }
+  gtCandleCache.set(mint, { at: Date.now(), candles });
+  return candles;
+}
+
+// ---------- RugCheck: token risk summaries + on-chain authorities ----------
+// The summary endpoint (keyless; an optional RUGCHECK_API_KEY raises
+// the limits) carries the normalized score, the named risks and the
+// LP-lock percentage. It does NOT carry the mint/freeze authorities —
+// established tokens read clean there regardless — so the authorities
+// are read from the mint account itself over Solana RPC: the chain is
+// the source of truth for who can still mint or freeze. Reports change
+// slowly; both halves are cached for an hour per mint.
+const RUG_CACHE_MS = 3600_000;
+const rugCache = new Map(); // mint → { at, risk|null }
+
+/** UvU's display bands over RugCheck's normalized score (0–100, higher = riskier). */
+function rugBand(scoreNormalised) {
+  if (scoreNormalised == null) return null;
+  if (scoreNormalised <= 30) return 'Good';
+  if (scoreNormalised <= 65) return 'Caution';
+  return 'Danger';
+}
+
+async function rugcheckSummary(mint, { fetchImpl = globalThis.fetch, base = RUGCHECK_BASE, apiKey = '' } = {}) {
+  const headers = apiKey ? { 'X-API-KEY': apiKey } : {};
+  const j = await fetchJson(fetchImpl, `${base}/v1/tokens/${mint}/report/summary`, { headers });
+  if (!j || typeof j !== 'object') throw new Error('Unexpected RugCheck payload');
+  const risks = (Array.isArray(j.risks) ? j.risks : [])
+    .filter((r) => r && r.name)
+    .map((r) => ({ name: String(r.name), level: r.level != null ? String(r.level) : null, description: r.description != null ? String(r.description) : '' }));
+  const scoreNormalised = num(j.score_normalised);
+  return {
+    scoreNormalised,
+    band: rugBand(scoreNormalised),
+    risks,
+    topRisk: risks.length ? risks[0].name : null,
+    lpLockedPct: num(j.lpLockedPct),
+  };
+}
+
+/** One Solana JSON-RPC call, endpoints tried in order. Throws when all fail. */
+async function solanaRpcCall(endpoints, method, params, { fetchImpl = globalThis.fetch, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+  let lastErr = null;
+  for (const ep of endpoints || []) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const res = await fetchImpl(ep.url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+          signal: ctrl.signal,
+        });
+        if (!res.ok) throw new Error(`Solana RPC responded ${res.status}`);
+        const j = await res.json();
+        if (j.error) throw new Error(j.error.message || 'Solana RPC error');
+        return j.result;
+      } finally { clearTimeout(timer); }
+    } catch (err) { lastErr = err; }
+  }
+  throw lastErr || new Error('no Solana RPC endpoints configured');
+}
+
+/**
+ * Mint/freeze authority presence from the SPL mint account itself.
+ * Layout (Token + Token-2022 alike for these fields): mintAuthority
+ * COption at bytes 0–4 (+32-byte key when Some), supply u64 at 36,
+ * decimals at 44, isInitialized at 45, freezeAuthority COption at 46
+ * (+32-byte key when Some). Returns { mintAuthority, freezeAuthority }
+ * as true/false, or null when the account can't be read — unknown is
+ * reported as unknown, never as "renounced".
+ */
+async function mintAuthorities(mint, { endpoints, fetchImpl = globalThis.fetch } = {}) {
+  try {
+    const result = await solanaRpcCall(endpoints, 'getAccountInfo', [mint, { encoding: 'base64' }], { fetchImpl });
+    const data = result && result.value && Array.isArray(result.value.data) ? result.value.data[0] : null;
+    if (!data) return null;
+    const buf = Buffer.from(data, 'base64');
+    if (buf.length < 82) return null;
+    const mintOpt = buf.readUInt32LE(0);
+    const freezeOpt = buf.readUInt32LE(46);
+    if (![0, 1].includes(mintOpt) || ![0, 1].includes(freezeOpt)) return null;
+    return { mintAuthority: mintOpt === 1, freezeAuthority: freezeOpt === 1 };
+  } catch { return null; }
+}
+
+/**
+ * The full risk picture for one mint: RugCheck summary + on-chain
+ * authorities, cached an hour. Null only when BOTH halves fail — a
+ * RugCheck outage still leaves the authority facts, and an RPC outage
+ * still leaves the score.
+ */
+async function rugcheckRisk(mint, { fetchImpl = globalThis.fetch, apiKey = '', endpoints = [] } = {}) {
+  const hit = rugCache.get(mint);
+  if (hit && Date.now() - hit.at < RUG_CACHE_MS) return hit.risk;
+  let summary = null;
+  try { summary = await rugcheckSummary(mint, { fetchImpl, apiKey }); } catch { /* authorities may still answer */ }
+  const auth = await mintAuthorities(mint, { endpoints, fetchImpl });
+  const risk = (summary || auth) ? {
+    ...(summary || { scoreNormalised: null, band: null, risks: [], topRisk: null, lpLockedPct: null }),
+    mintAuthority: auth ? auth.mintAuthority : null,
+    freezeAuthority: auth ? auth.freezeAuthority : null,
+  } : null;
+  rugCache.set(mint, { at: Date.now(), risk });
+  return risk;
+}
+
+// ---------- Pyth: real-time oracle prices + the BTC benchmark ----------
+// Hermes (hermes.pyth.network) serves the latest parsed price updates
+// and updates at a past timestamp — the pair is a 24h change. As of
+// 2026-12-12 Hermes answers keyless requests with 401 (verified live),
+// and the legacy Pyth v2 Solana price accounts are abandoned (their
+// aggregate slots sit ~190M slots behind the chain), so today this
+// client normally fails and every caller falls back to CoinGecko —
+// exactly the designed behavior. The wiring is complete and tested:
+// the day a key is set (PYTH_API_KEY) or keyless access returns, Pyth
+// becomes the benchmark with no further code. Failures are negatively
+// cached for 30 minutes so a walled endpoint is not hammered.
+const PYTH_FAIL_CACHE_MS = 30 * 60_000;
+let pythFailAt = 0;
+
+async function pythParsed(feedIds, atTsSec, { fetchImpl = globalThis.fetch, base = PYTH_BASE, apiKey = '' } = {}) {
+  if (Date.now() - pythFailAt < PYTH_FAIL_CACHE_MS && pythFailAt > 0) {
+    throw new Error('Pyth recently unreachable (negative cache)');
+  }
+  const qs = feedIds.map((id) => `ids[]=${id}`).join('&');
+  const path = atTsSec ? `/v2/updates/price/${atTsSec}?${qs}&parsed=true` : `/v2/updates/price/latest?${qs}&parsed=true`;
+  const headers = apiKey ? { authorization: `Bearer ${apiKey}` } : {};
+  try {
+    const j = await fetchJson(fetchImpl, `${base}${path}`, { headers });
+    const parsed = Array.isArray(j && j.parsed) ? j.parsed : [];
+    const out = new Map();
+    for (const p of parsed) {
+      const pr = p && p.price;
+      const raw = pr && pr.price != null ? Number(pr.price) : null; // Hermes prints integers as strings
+      if (!p || !pr || raw == null || !isFinite(raw) || typeof pr.expo !== 'number') continue;
+      out.set(String(p.id).toLowerCase(), {
+        price: raw * 10 ** pr.expo,
+        publishTime: typeof pr.publish_time === 'number' ? pr.publish_time : null,
+      });
+    }
+    if (!out.size) throw new Error('Pyth returned no usable prices');
+    return out;
+  } catch (err) {
+    pythFailAt = Date.now();
+    throw err;
+  }
+}
+
+/** Latest Pyth prices for the feeds UvU reads. Map feedId → {price, publishTime}; empty Map on failure. */
+async function pythLatest(opts = {}) {
+  try { return await pythParsed([PYTH_FEEDS.bitcoin, PYTH_FEEDS.solana], null, opts); }
+  catch { return new Map(); }
+}
+
+/**
+ * Bitcoin's 24h % change from Pyth: latest price vs the price at
+ * (now − 24h), both from Hermes. Null on any failure — the caller
+ * falls back to CoinGecko's benchmark, as before Pyth existed.
+ */
+async function pythBtcBenchmark(opts = {}) {
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const [latest, past] = await Promise.all([
+      pythParsed([PYTH_FEEDS.bitcoin], null, opts),
+      pythParsed([PYTH_FEEDS.bitcoin], nowSec - 86_400, opts),
+    ]);
+    const a = latest.get(PYTH_FEEDS.bitcoin);
+    const b = past.get(PYTH_FEEDS.bitcoin);
+    if (!a || !b || !(b.price > 0)) return null;
+    return ((a.price - b.price) / b.price) * 100;
+  } catch { return null; }
+}
+
+// ---------- Fear & Greed: the market-mood line ----------
+// Alternative.me's index (keyless): one value 0–100 + its label,
+// published daily. Cached an hour server-side; null on failure and
+// the desk shows its honest unavailable line instead.
+const FNG_CACHE_MS = 3600_000;
+let fngCache = { at: 0, value: null };
+async function fearGreed({ fetchImpl = globalThis.fetch, url = FNG_URL } = {}) {
+  if (fngCache.value && Date.now() - fngCache.at < FNG_CACHE_MS) return fngCache.value;
+  try {
+    const j = await fetchJson(fetchImpl, url);
+    const row = j && Array.isArray(j.data) ? j.data[0] : null;
+    const value = row ? num(row.value != null ? Number(row.value) : null) : null;
+    if (!row || value == null || !row.value_classification) return null;
+    const out = {
+      value: Math.round(value),
+      label: String(row.value_classification),
+      date: row.timestamp ? new Date(Number(row.timestamp) * 1000).toISOString().slice(0, 10) : null,
+    };
+    fngCache = { at: Date.now(), value: out };
+    return out;
+  } catch { return null; }
+}
+
+/** Test-only: clear every provider cache (the suites share one process). */
+function __resetFeedCaches() {
+  gtPoolCache.clear();
+  gtCandleCache.clear();
+  rugCache.clear();
+  fngCache = { at: 0, value: null };
+  pythFailAt = 0;
+}
+
 module.exports = {
+  __resetFeedCaches,
   TOKEN_MAP, BY_ID, BY_MINT, LLAMA_ONLY_IDS,
   dexScreenerTokens, jupiterPrices, llamaChartPrices, llamaCoin, llamaBtcBenchmark,
   buildFallbackMarkets, attachLiquidity, searchFallback, fetchSolanaStatus,
+  GT_BASE, gtTopPool, geckoTerminalCandles,
+  RUGCHECK_BASE, rugBand, rugcheckSummary, mintAuthorities, rugcheckRisk, solanaRpcCall,
+  PYTH_FEEDS, pythLatest, pythBtcBenchmark,
+  fearGreed,
 };

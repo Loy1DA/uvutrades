@@ -603,6 +603,115 @@ const fmtCredits = (lines) => (lines && lines.length)
     deductionDelta: results.tilter.score.deductionPoints - counterfactual.score.deductionPoints,
   };
 
+  // ---- stop breach gate (pre-submission upgrade) ----
+  // The Stop breach flag judges a price PATH, so the harness feeds the
+  // engine's own evaluation pass (refreshStopBreaches, the same call
+  // loadMarkets makes) hourly candles built from each script's own
+  // price steps — flat between steps, a step's price landing in its
+  // hour bucket. The regression guard: every archetype's exits land
+  // exactly ON their stops or carry no stop at all, so the pass must
+  // change NOTHING. The positive control (the Stop Sitter, below) is
+  // the script that actually sits through one.
+  const HOUR_MS = 3600_000;
+  const candlesFromLog = (log, symbol) => {
+    const pts = log.filter((e) => e.symbol === symbol)
+      .map((e) => ({ ts: e.ts, price: e.price })).sort((a, b) => a.ts - b.ts);
+    if (!pts.length) return [];
+    const start = Math.floor(pts[0].ts / HOUR_MS) * HOUR_MS;
+    const end = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
+    const candles = [];
+    let cur = pts[0].price;
+    let pi = 0;
+    for (let t = start; t <= end; t += HOUR_MS) {
+      let lo = cur, hi = cur, close = cur;
+      while (pi < pts.length && pts[pi].ts < t + HOUR_MS) {
+        lo = Math.min(lo, pts[pi].price); hi = Math.max(hi, pts[pi].price);
+        close = pts[pi].price; pi += 1;
+      }
+      candles.push({ ts: t, open: cur, high: hi, low: lo, close });
+      cur = close;
+    }
+    return candles;
+  };
+  const runBreachPass = async (t) => {
+    const log = JSON.parse(t.run('JSON.stringify(state.log)'));
+    const bySymbol = {};
+    for (const sym of new Set(log.map((e) => e.symbol))) bySymbol[sym] = candlesFromLog(log, sym);
+    t.setFetch(async (url) => {
+      const u = String(url);
+      const m = /[?&]symbol=([^&]+)/.exec(u);
+      if (u.includes('/api/candles') && m) return { ok: true, json: async () => ({ candles: bySymbol[decodeURIComponent(m[1])] || [] }) };
+      return { ok: true, json: async () => ({ stubbed: false, source: 'test', fetchedAt: new Date().toISOString(), markets: [] }) };
+    });
+    await t.run('refreshStopBreaches()');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+  };
+  const breachFlags = (t) => t.run("state.log.reduce((n, e) => n + (e.flags || []).filter((f) => f.includes('Stop breach')).length, 0)");
+
+  for (const [key, label] of [['disciplined', 'The Disciplined Trader'], ['fomo', 'The FOMO Chaser'], ['tilter', 'The Revenge Tilter'], ['martingale', 'The Martingale'], ['disposition', 'The Disposition Trader']]) {
+    const before = results[key];
+    await runBreachPass(contexts[key]);
+    const after = contexts[key].run(REPORT_SRC);
+    check(`stop breach gate: ${label} is untouched by the candle pass (exits at the stop are discipline, not breach)`,
+      after.score.value === before.score.value && after.score.deductionPoints === before.score.deductionPoints
+      && breachFlags(contexts[key]) === 0);
+  }
+  {
+    const before = counterfactual;
+    await runBreachPass(tC);
+    const after = tC.run(REPORT_SRC);
+    check('stop breach gate: the tilter counterfactual is untouched too',
+      after.score.value === before.score.value && breachFlags(tC) === 0);
+    await runBreachPass(tS); // the sample is exempt by design (scripted prices) — the guard itself is the check
+    const controlAfter = tS.run(REPORT_SRC);
+    check('stop breach gate: the sample history is exempt and still grades exactly 52',
+      controlAfter.score.value === 52 && breachFlags(tS) === 0);
+  }
+
+  // THE STOP SITTER — the positive control. One SOL position opened
+  // with a −10% stop at 145 (level 130.50), trimmed 10% at 128 ten
+  // hours in (already through the stop), 10% more at 122, and only
+  // fully closed at 120 fifty hours after the open. Nineteen clean
+  // winning planned trades fill the window. With no candles the
+  // episode is unjudged; with the script's own candle path the flag
+  // must land, priced by its depth: (130.50 − 120) / 130.50 ≈ 8.0%
+  // through the stop → the −7 band.
+  function sitterScript() {
+    const steps = [
+      { at: 0, open: 'solana', price: 145, size: 1000, target: 20, stop: 10, reason: 'Following my plan', chg: 1.2, spark: wideSpark(145) },
+      { at: 600, close: 'solana', price: 128, pct: 10 },
+      { at: 1200, close: 'solana', price: 122, pct: 10 },
+      { at: 3000, close: 'solana', price: 120, pct: 100 },
+    ];
+    const coins = [['cardano', 0.94], ['ripple', 2.25], ['polkadot', 7.0], ['uniswap', 13.0],
+      ['near', 5.3], ['aave', 165], ['chainlink', 21.5], ['avalanche-2', 37], ['ethereum', 3150]];
+    for (let i = 0; i < 19; i++) {
+      const [coin, price] = coins[i % coins.length];
+      const at = 4000 + i * 500;
+      steps.push({ at, open: coin, price, size: 800, target: 20, stop: 10, reason: 'Following my plan', chg: 1.2, spark: wideSpark(price) });
+      steps.push({ at: at + 240, close: coin, price: R6(price * 1.2), pct: 100 });
+    }
+    return steps;
+  }
+  const tSit = runScript(sitterScript());
+  const sitBefore = tSit.run(REPORT_SRC);
+  check('stop sitter: fills the window and starts unjudged (no candles, no verdict)',
+    sitBefore.opens === 20 && breachFlags(tSit) === 0);
+  await runBreachPass(tSit);
+  const sitAfter = tSit.run(REPORT_SRC);
+  results.stopSitter = { before: sitBefore, after: sitAfter };
+  check('stop sitter: the flag lands on the episode\'s open entry',
+    breachFlags(tSit) === 1
+    && tSit.run("state.log.find((e) => e.type === 'open' && (e.flags || []).some((f) => f.includes('Stop breach'))).symbol") === JSON.parse(tSit.run("JSON.stringify(state.log[0].symbol)")));
+  check('stop sitter: the deduction is exactly the depth band (−7 for ~8% through the stop)',
+    sitAfter.score.deductionPoints === sitBefore.score.deductionPoints + 7
+    && sitAfter.score.creditPoints === sitBefore.score.creditPoints
+    && sitAfter.score.value === Math.max(0, Math.min(100, 100 - sitAfter.score.deductionPoints + sitAfter.score.creditPoints))
+    && sitAfter.score.value < sitBefore.score.value);
+  check('stop sitter: the flag text carries the hourly-candle evidence',
+    tSit.run("(state.log.find((e) => (e.flags || []).some((f) => f.includes('Stop breach'))).flags.find((f) => f.includes('Stop breach')))").includes('hourly candles'));
+
   // ---- the table ----
   console.log('\n================ CALIBRATION TABLE (engine as shipped, 2026-12-12) ================');
   const show = (label, rep) => {
@@ -616,6 +725,9 @@ const fmtCredits = (lines) => (lines && lines.length)
   show('3. The Revenge Tilter', results.tilter);
   show('4. The Martingale', results.martingale);
   show('5. The Disposition Trader', results.disposition);
+  if (results.stopSitter) {
+    console.log(`\nSTOP SITTER (positive control) — before candles: score ${results.stopSitter.before.score.value} (−${results.stopSitter.before.score.deductionPoints}, ceiling-clamped from 104); after the candle pass: score ${results.stopSitter.after.score.value} (−${results.stopSitter.after.score.deductionPoints}) — the +7 of deductions is exactly the Stop breach depth band, credits untouched, and nothing else moved.`);
+  }
   console.log('\nTILT EPISODE — measured cost of the single episode (archetype 3):');
   console.log(`  per-instance flags: ${fmtLines(episode.flagLines)}  = −${episode.flagPoints}`);
   console.log(`  episode-caused patterns: ${fmtLines(episode.patternLines)}  = −${episode.patternPoints}`);

@@ -589,7 +589,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check('pattern line quotes both average holds',
     g4('log-patterns').textContent.includes('average win held 15 min') && g4('log-patterns').textContent.includes('average loss held 5.5 h'));
 
-  // ---- 7d sparklines + colspan 9 + habit report (fresh account) ----
+  // ---- 7d sparklines + colspan 10 + habit report (fresh account) ----
   const t5 = buildContext();
   const g5 = t5.getEl, run5 = t5.run;
   let riserPrice = 100;
@@ -623,15 +623,15 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     ? { ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [] }) }
     : { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) });
   await run5('loadMarkets()');
-  check('no-data row uses colspan 9', g5('screener-body').innerHTML.includes('colspan="9"') && g5('screener-body').innerHTML.includes('No tokens returned'));
+  check('no-data row uses colspan 10', g5('screener-body').innerHTML.includes('colspan="10"') && g5('screener-body').innerHTML.includes('No tokens returned'));
   t5.setFetch(async () => { throw new Error('network down'); });
   await run5('loadMarkets()');
-  check('error row uses colspan 9', g5('screener-body').innerHTML.includes('colspan="9"') && g5('screener-body').innerHTML.includes('failed to load'));
+  check('error row uses colspan 10', g5('screener-body').innerHTML.includes('colspan="10"') && g5('screener-body').innerHTML.includes('failed to load'));
   t5.setFetch(t5Fetch);
   await run5('loadMarkets()');
   const search5 = g5('token-search');
   search5.value = 'zzz-no-match'; search5._handlers.input();
-  check('empty-search row uses colspan 9', g5('screener-body').innerHTML.includes('colspan="9"') && g5('screener-body').innerHTML.includes('No tokens match your search'));
+  check('empty-search row uses colspan 10', g5('screener-body').innerHTML.includes('colspan="10"') && g5('screener-body').innerHTML.includes('No tokens match your search'));
   search5.value = ''; search5._handlers.input();
 
   // (d) habit report empty state on a fresh account
@@ -2359,6 +2359,125 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     await tick();
     check('failover: when CoinGecko recovers, attribution returns to CoinGecko',
       gf('markets-attribution').innerHTML.includes('Market data provided by') && gf('markets-attribution').innerHTML.includes('CoinGecko API'));
+  }
+
+  // ---- pre-submission upgrade: stop breach, RugCheck layer, mood, Pyth benchmark ----
+  {
+    const H = 3600_000;
+    const hourStart = Math.floor(Date.now() / H) * H;
+    // 40 hourly candles ending at the current hour. `lows` maps
+    // candle-index-from-open → low; the path rides at 96, crosses the
+    // 90 stop level at +24h, bottoms at 84 and stays there.
+    const seriesFrom = (startTs, lows) => lows.map((low, i) => ({
+      ts: startTs + i * H, open: low + 4, high: low + 6, low, close: low + 4,
+    }));
+    const openTs = hourStart - 30 * H;
+    const breachLows = Array.from({ length: 40 }, (_, i) => (i < 24 ? 96 : 84));
+    const breachCandles = seriesFrom(hourStart - 39 * H, breachLows);
+    const seedA = {
+      'uvutrades.v1': JSON.stringify({
+        cash: 9000, realized: 0,
+        positions: [{ id: 'p1', coinId: 'solana', symbol: 'sol', name: 'Solana', qty: 10, entryPrice: 100, openedAt: openTs, reason: 'Following my plan', exitPlan: 'Target +20% · Stop −10%', exitTarget: 0.2, exitStop: -0.1, flags: [], lots: [{ ts: openTs, qty: 10, price: 100 }], lastPrice: 84, lastPriceAt: Date.now() }],
+        log: [{ ts: openTs, type: 'open', symbol: 'sol', name: 'Solana', sizeUsd: 1000, price: 100, reason: 'Following my plan', exitPlan: 'Target +20% · Stop −10%', exitTarget: 0.2, exitStop: -0.1, flags: [] }],
+        lastCloseByCoin: {}, lastFullCloseByCoin: {}, lastClose: null, lastTradeAt: openTs,
+      }),
+    };
+    const tB = buildContext(seedA);
+    const gB = tB.getEl, runB = tB.run;
+    tB.setFetch(async (url) => {
+      const u = String(url);
+      if (u.includes('/api/candles')) return { ok: true, json: async () => ({ candles: breachCandles, source: 'GeckoTerminal hourly candles (CoinGecko onchain)', resolution: 'hourly' }) };
+      if (u.includes('/api/risk')) return { ok: true, json: async () => ({ risks: { solana: { scoreNormalised: 82, band: 'Danger', risks: [{ name: 'High holder concentration', level: 'warn', description: '' }], topRisk: 'High holder concentration', lpLockedPct: 12, mintAuthority: false, freezeAuthority: true } }, source: 'RugCheck' }) };
+      if (u.includes('/api/mood')) return { ok: true, json: async () => ({ value: 74, label: 'Greed', date: '2026-12-12', source: 'Alternative.me Fear & Greed Index' }) };
+      if (u.includes('/api/solana')) return { ok: true, json: async () => ({ slot: 123456, epoch: 800, tps: 3000, solPricePyth: 57.55, source: 'Solana RPC (public mainnet)' }) };
+      if (u.includes('/api/markets')) return { ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), benchmarkBtcChange24h: 1.0, benchmarkSource: 'Pyth', markets: [coin('solana', 'Solana', 'sol', 84, 20)] }) };
+      return { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) };
+    });
+    await tick(10); // let the boot load (empty default payload) settle first
+    await runB('loadMarkets()');
+    await tick(20);
+    check('stop breach: sitting through the stop earns the flag on the open entry',
+      runB("state.log[0].flags.some((f) => f.includes('Stop breach'))") === true);
+    check('stop breach: the flag prints its resolution and measured evidence',
+      runB("state.log[0].flags.find((f) => f.includes('Stop breach'))").includes('hourly candles')
+      && runB("state.log[0].flags.find((f) => f.includes('Stop breach'))").includes('6.7% through the stop'));
+    check('stop breach: the report counts it as its own flag type',
+      runB("habitReport().flagsByType.some((f) => f.type === 'Stop breach' && f.count === 1)") === true);
+    check('stop breach: severity bands price the depth (≤2% → 3 · 2–6% → 5 · beyond → 7)',
+      runB("pointsOfFlag('⚑ Stop breach — x 1.5% through the stop y')") === 3
+      && runB("pointsOfFlag('⚑ Stop breach — x 4.0% through the stop y')") === 5
+      && runB("pointsOfFlag('⚑ Stop breach — x 9.0% through the stop y')") === 7);
+    check('rugcheck: the screener row carries the Danger badge with its top risk',
+      gB('screener-body').innerHTML.includes('risk-badge') && gB('screener-body').innerHTML.includes('Danger')
+      && gB('screener-body').innerHTML.includes('High holder concentration'));
+    await runB('loadMood()');
+    check('market mood: the desk line names the value, label and source',
+      gB('market-mood').textContent.includes('74') && gB('market-mood').textContent.includes('Greed')
+      && gB('market-mood').textContent.includes('Alternative.me'));
+    await runB('loadSolana()');
+    check('solana strip: the Pyth SOL cross-check rides along, labelled',
+      gB('solana-strip').textContent.includes('(Pyth)') && gB('solana-strip').textContent.includes('57.55'));
+    runB("openTradeModal('solana')");
+    check('chasing green: the evidence names its benchmark source (Pyth)',
+      gB('modal-flags').innerHTML.includes('Chasing green') && gB('modal-flags').innerHTML.includes('(per Pyth)'));
+    check('rugcheck: the trade box warns about the live freeze authority before confirm',
+      !gB('modal-risk').classList.contains('hidden') && gB('modal-risk').textContent.includes('freeze'));
+    gB('f-size').value = '500';
+    await gB('trade-form')._handlers.submit({ preventDefault() {} });
+    await tick();
+    check('rugcheck: the warning never blocks — the trade still confirms',
+      runB("state.log.filter((e) => e.type === 'open').length") === 2);
+
+    // The disciplined exit: price reaches the stop and the position is
+    // closed AT it, inside the crossing candle — no breach.
+    const seedB = {
+      'uvutrades.v1': JSON.stringify({
+        cash: 9900, realized: -100, positions: [],
+        log: [
+          { ts: openTs, type: 'open', symbol: 'sol', name: 'Solana', sizeUsd: 1000, price: 100, reason: 'Following my plan', exitPlan: 'Stop −10%', exitTarget: null, exitStop: -0.1, flags: [] },
+          { ts: openTs + 2.5 * H, type: 'close', symbol: 'sol', name: 'Solana', sizeUsd: 900, price: 90, reason: '', exitPlan: 'Stop −10%', exitTarget: null, exitStop: -0.1, pnl: -100, holdMs: 2.5 * H, flags: [], planVerdict: 'on plan', sellPct: 100 },
+        ],
+        lastCloseByCoin: {}, lastFullCloseByCoin: {}, lastClose: null, lastTradeAt: openTs + 2.5 * H,
+      }),
+    };
+    const tC = buildContext(seedB);
+    const runC = tC.run;
+    const flatLows = Array.from({ length: 40 }, (_, i) => (i === 11 || i === 12 ? 90 : 96));
+    tC.setFetch(async (url) => {
+      const u = String(url);
+      if (u.includes('/api/candles')) return { ok: true, json: async () => ({ candles: seriesFrom(hourStart - 39 * H, flatLows) }) };
+      if (u.includes('/api/markets')) return { ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [coin('solana', 'Solana', 'sol', 95, 1)] }) };
+      return { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) };
+    });
+    await tick(10);
+    await runC('loadMarkets()');
+    await tick(20);
+    check('stop breach: an exit AT the stop inside the crossing candle earns no flag',
+      runC("state.log[0].flags.some((f) => f.includes('Stop breach'))") === false);
+
+    // Crossed, but exited inside the candle AFTER the crossing — still
+    // not a full candle sat through, so still no flag.
+    const seedC = JSON.parse(seedB['uvutrades.v1']);
+    seedC.log[1] = { ...seedC.log[1], ts: openTs + 25.5 * H, holdMs: 25.5 * H };
+    const tD = buildContext({ 'uvutrades.v1': JSON.stringify(seedC) });
+    const runD = tD.run;
+    const crossLows = Array.from({ length: 40 }, (_, i) => (i >= 33 ? 80 : 96));
+    tD.setFetch(async (url) => {
+      const u = String(url);
+      if (u.includes('/api/candles')) return { ok: true, json: async () => ({ candles: seriesFrom(hourStart - 39 * H, crossLows) }) };
+      if (u.includes('/api/markets')) return { ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [coin('solana', 'Solana', 'sol', 95, 1)] }) };
+      return { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) };
+    });
+    await tick(10);
+    await runD('loadMarkets()');
+    await tick(20);
+    check('stop breach: an exit inside the candle after the crossing earns no flag either',
+      runD("state.log[0].flags.some((f) => f.includes('Stop breach'))") === false);
+
+    // Detector edges, called directly: no plan, no series, no verdict.
+    check('stop breach: no stored stop or too-short a series → no flag, ever',
+      runB("stopBreachFlag({ symbol: 'sol', opens: [{ ts: 0, price: 100, sizeUsd: 100 }], exitStop: null, endTs: 999999999, candles: [] })") === null
+      && runB("stopBreachFlag({ symbol: 'sol', opens: [{ ts: 0, price: 100, sizeUsd: 100 }], exitStop: -0.1, endTs: 999999999, candles: [{ ts: 0, open: 1, high: 1, low: 1, close: 1 }] })") === null);
   }
 
   console.log(`\nAll ${passed} checks passed.`);

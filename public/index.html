@@ -190,20 +190,21 @@
         </div>
       </div>
       <p id="data-source" class="source-line">Loading market data…</p>
+      <p id="market-mood" class="source-line"></p>
       <p id="search-count" class="muted small"></p>
       <div id="search-results" class="search-results hidden"></div>
       <div class="table-wrap">
         <table id="screener-table">
           <thead>
-            <tr><th>#</th><th>Token</th><th>Price</th><th>24h %</th><th>24h Volume</th><th>Market Cap</th><th>Liquidity</th><th>Last 7 days</th><th></th></tr>
+            <tr><th>#</th><th>Token</th><th>Price</th><th>24h %</th><th>24h Volume</th><th>Market Cap</th><th>Liquidity</th><th>Risk</th><th>Last 7 days</th><th></th></tr>
           </thead>
           <tbody id="screener-body">
-            <tr><td colspan="9" class="muted">Loading…</td></tr>
+            <tr><td colspan="10" class="muted">Loading…</td></tr>
           </tbody>
         </table>
       </div>
       <p><button id="screener-more" class="btn btn-ghost hidden">Show more tokens</button></p>
-      <p class="attribution" id="markets-attribution">Market data provided by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a>. Liquidity by DexScreener. Scores and flags are UvU's own computations.</p>
+      <p class="attribution" id="markets-attribution">Market data provided by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a>. Liquidity by DexScreener · token risk by RugCheck · stop judgments from GeckoTerminal hourly candles. Scores and flags are UvU's own computations.</p>
     </section>
 
     <section class="card">
@@ -344,6 +345,7 @@
       <p id="f-exit-lock" class="muted small hidden" style="margin:-.35rem 0 .7rem">Locked — this is the plan set when the position was opened. A sale is judged against it.</p>
       <p id="f-exit-legacy" class="muted small hidden" style="margin:-.35rem 0 .7rem"></p>
       <div id="modal-flags" class="banner banner-flag hidden"></div>
+      <div id="modal-risk" class="banner banner-risk hidden"></div>
       <div class="modal-actions">
         <button type="button" id="trade-cancel" class="btn btn-ghost">Cancel</button>
         <button type="submit" id="trade-submit" class="btn btn-primary">Confirm paper trade</button>
