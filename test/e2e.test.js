@@ -606,7 +606,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   // (a) sparkline renders as inline SVG; missing data degrades to a dash
   check('screener renders an SVG sparkline when data is present',
     g5('screener-body').innerHTML.includes('<svg') && g5('screener-body').innerHTML.includes('<polyline'));
-  check('rising week draws in the green of the pos palette', g5('screener-body').innerHTML.includes('#3fb950'));
+  check('rising week draws in the green of the pos palette', g5('screener-body').innerHTML.includes('#14f195'));
   check('token without sparkline data renders a dash, no crash',
     g5('screener-body').innerHTML.includes('Calm') && g5('screener-body').innerHTML.includes('—'));
 
@@ -2088,13 +2088,13 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('property="og:title"') && pageHtml.includes('property="og:description"') &&
     pageHtml.includes('property="og:type" content="website"') &&
     pageHtml.includes('property="og:url" content="https://paper-desk-tc1w.onrender.com/"') &&
-    pageHtml.includes('property="og:image" content="https://paper-desk-tc1w.onrender.com/og-card.png"'));
+    pageHtml.includes('property="og:image" content="https://paper-desk-tc1w.onrender.com/og-lockup.png"'));
   check('og: X card tags complete (summary_large_image, title, description, image)',
     pageHtml.includes('name="twitter:card" content="summary_large_image"') &&
     pageHtml.includes('name="twitter:title"') && pageHtml.includes('name="twitter:description"') &&
-    pageHtml.includes('name="twitter:image" content="https://paper-desk-tc1w.onrender.com/og-card.png"'));
+    pageHtml.includes('name="twitter:image" content="https://paper-desk-tc1w.onrender.com/og-lockup.png"'));
   check('og: the card image ships in public/ where the server serves it',
-    fs.existsSync(path.join(__dirname, '..', 'public', 'og-card.png')));
+    fs.existsSync(path.join(__dirname, '..', 'public', 'og-lockup.png')));
   check("cooking: the What's Cooking panel renders open by default",
     pageHtml.includes('<details class="cooking-details" open>'));
   check('layout: the Wallet Mirror section precedes the Habit report section',

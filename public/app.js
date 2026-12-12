@@ -684,7 +684,7 @@ function sparklineSvg(coin) {
     return `${Math.round(x * 10) / 10},${Math.round(y * 10) / 10}`;
   }).join(' ');
   const up = raw[raw.length - 1] >= raw[0];
-  return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polyline points="${coords}" fill="none" stroke="${up ? '#3fb950' : '#f85149'}" stroke-width="1.5"/></svg>`;
+  return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polyline points="${coords}" fill="none" stroke="${up ? '#14f195' : '#ff5d7a'}" stroke-width="1.5"/></svg>`;
 }
 
 // Screener paging: the universe is the top 100, but only SCREENER_PAGE
