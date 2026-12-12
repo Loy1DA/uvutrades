@@ -1,4 +1,6 @@
-# UvU Trades — Paper-Trading Screener + Decision Log
+# UvU Trades — Paper-Trading Desk + Habit-Grading Engine
+
+**Your P&L is luck. Your habits are you.**
 
 A paper-trading web app built for the **Long Tail** hackathon (CoinGecko API ×
 Superteam, on Solana), **Trading & Financial Markets** track.
@@ -12,7 +14,7 @@ vs whole-bag exits on winning trades) now that selling in pieces is
 actually possible. Every trade lands in a decision log — but **your habits
 are measured from what you do, not what you say**. The log watches your
 behavior — timing, sizing, and how long you hold winners versus losers — and
-pushes back in plain sight, before you confirm. Nine flags are computed
+pushes back in plain sight, before you confirm. Eleven flags are computed
 from behavior alone: revenge trades (re-entering a token right after a
 losing exit), rapid re-entries (buying back a token minutes after
 closing it), chasing green (buying a token whose 24h move beats
@@ -23,6 +25,11 @@ decile of the token's 7-day range), averaging down into an underwater
 position, herd buys (purchasing a token that is trending right now),
 selling the bottom (an exit in the bottom decile of the 7-day range),
 and oversized positions (one trade over 20% of the whole account).
+The eleventh flag, the **stop breach**, is judged after the fact:
+hourly candles (GeckoTerminal) are checked against the stop in the
+plan frozen at entry, and a position still open after price ran
+through that stop is flagged, priced by how deep through the stop it
+went. Exits at the stop never flag.
 Every flag prints the numbers that fired it — and since the Phase 1
 severity bands, those numbers also *price* it: a revenge trade two
 minutes after a loss costs more than one at twenty-five minutes, a
@@ -65,11 +72,23 @@ own — but it is never required, and no flag ever depends on it.
 
 No real funds, no real trades — the discipline is the product.
 
-At the bottom of the page, collapsed, sits a **What's Cooking** panel: the narratives people are
-searching for right now, each served as a "special" — a dish-style name, one
+A **What's Cooking** section serves the narratives people are
+searching for right now, each as a "special" — a dish-style name, one
 plain descriptive sentence, and a freshness label. It describes attention,
 never direction: no buy calls, no predictions. See
 [What's Cooking — how freshness is decided](#whats-cooking--how-freshness-is-decided).
+
+Two more surfaces round out the page. A **Market Mood** section gives
+the Fear & Greed index (Alternative.me) its own meter — the day's
+sentiment on a 0–100 gauge, sourced and dated, with an honest
+unavailable state instead of an invented number when the feed fails —
+because sentiment is the weather traders' worst habits happen in. And
+a first-time visitor doesn't land on an empty desk: the app preloads a
+graded **sample history** (clearly badged as a sample) so the Habit
+Report is alive on first paint; **Back to my desk** throws the sample
+away and restores the visitor's own desk exactly as it was. All desk
+state lives in the browser (localStorage) — the paper desk is not
+stored server-side, and nothing here claims permanence for it.
 
 - **Live demo:** https://paper-desk-tc1w.onrender.com/
 - **Demo video (≤3 min):** https://www.youtube.com/watch?v=AAoIg2LChG8
@@ -82,14 +101,19 @@ never direction: no buy calls, no predictions. See
 
 The same habit engine, pointed at a real wallet. Connect a Solana wallet
 and sign a read-only proof — no transaction, nothing moves — and the
-Mirror reads your last 90 days of actual swaps (CoinGecko onchain data,
-fetched server-side after the signed proof), normalises them into buys
-and sells, and runs the habit checks on them: flags with receipts, the
-four patterns, realized P&L and payoff ratio, and a "what each habit
-cost you" column — all before fees, and never as a score. Paper trades
-proved the engine; the Mirror runs it on the trades you really made. It
-sits at the bottom of the page, under its own heading, with a banner at
-the top of the page pointing down to it. Every flag receipt also carries
+Mirror reconstructs up to **90 days / 300 swaps** of your actual trades
+(CoinGecko onchain data, fetched server-side after the signed proof;
+if that walk reads nothing at all, a Helius parsed-events walk stands
+behind it — see [Data providers](docs/data-providers.md)), normalises
+them into buys and sells, and runs the habit checks on them: flags
+with receipts, the four patterns, realized P&L and payoff ratio, and
+a "what each habit cost you" column — all labelled **before fees**,
+and never as a score: the Mirror is recognition-only. Wallet data
+carries no frozen plan, so the Mirror runs **5 of the 11** flag types;
+the other six are listed in the report as not available on wallet
+data, with the reason — never silently shown as clean. Paper trades
+proved the engine; the Mirror runs it on the trades you really made.
+Every flag receipt also carries
 a Proof button: it fetches that trade's actual on-chain record — status,
 slot and block time, via Zilla on the Clawd Compute portal — so anyone
 can check a flag against the chain itself instead of taking the engine's
@@ -113,6 +137,9 @@ npm start                 # -> http://localhost:3000
 | `COINGECKO_API_KEY` | Your CoinGecko API key. **Optional:** with no key, the app uses the keyless public API (rate-limited). Hackathon builders can claim the complimentary Analyst-plan key via the Long Tail access form. |
 | `COINGECKO_API_PLAN` | `demo` (default) or `pro` — selects the API host and key header. |
 | `PORT` | Local server port (default `3000`). |
+| `HELIUS_API_KEY` | **Optional.** Activates the Wallet Mirror's history fallback and the Helius RPC endpoint for the Solana strip. Unset, CoinGecko stays the Mirror's sole source. |
+| `RUGCHECK_API_KEY` | **Optional.** The token-safety layer (screener risk badges + trade-box warnings) works keyless; set this only to use your own RugCheck quota. |
+| `PYTH_API_KEY` | **Optional.** Bearer for Pyth Hermes. Without it the Pyth benchmark path stays dormant and CoinGecko serves the benchmark — see [Data providers](docs/data-providers.md). |
 
 The API key is used **only server-side** by the tiny proxy in `server.js` —
 it is never sent to the browser and never committed (`.env` is gitignored).
@@ -162,6 +189,26 @@ price come from it:
   the UI labels cached responses.
 - **Attribution:** "Market data provided by CoinGecko API" is shown next to
   the screener and in the footer, per the CoinGecko attribution guide.
+
+## Data sources & the failover layer
+
+CoinGecko is the core; behind it sits a layer of free sources that
+supplement it and step in only when it can't serve — never as a quiet
+replacement, and every payload names the source that actually served
+it. In brief: **DexScreener** (price failover + per-token liquidity on
+screener rows), **Jupiter** (price gap-fill), **DeFiLlama** (7-day
+ranges at daily resolution, labelled as such), **Helius** (Mirror
+history fallback + backup Solana RPC), **RugCheck** (a risk badge on
+each screener row and a warning in the trade box for danger-band,
+live-freeze or live-mint tokens — it warns, never blocks),
+**GeckoTerminal** (the hourly candles behind the stop-breach flag),
+and **Alternative.me** (the Fear & Greed index behind Market Mood).
+A Pyth benchmark path is wired in but **dormant**: keyless Hermes
+answers 401, so CoinGecko serves the benchmark until a `PYTH_API_KEY`
+is set. Trending has no fallback by design — on failure What's
+Cooking serves its last good board, explicitly labelled stale. The
+full source order per data type, the caching rules, and the honest
+compromises live in [docs/data-providers.md](docs/data-providers.md).
 
 ## What's Cooking — how freshness is decided
 
@@ -227,12 +274,12 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 - The UvU Trades web app itself (this repo): CoinGecko-powered screener,
   paper-position engine, decision-log trade flow, and the behavior-measured
-  habit engine — nine per-trade flags (revenge trade, rapid re-entry,
+  habit engine — eleven per-trade flags (revenge trade, rapid re-entry,
   chasing green, sizing up after a win or a loss, bought the top,
-  averaging down, herd check, sold the bottom, oversized position) plus
-  four aggregate patterns (the disposition effect, the tilt window,
-  martingale escalation, the pace break) — none of which existed before
-  1 Dec.
+  averaging down, stop breach, herd check, sold the bottom, oversized
+  position) plus four aggregate patterns (the disposition effect, the
+  tilt window, martingale escalation, the pace break) — none of which
+  existed before 1 Dec.
 - The **Habit Report**: a payoff card above the screener that totals the
   whole history — trades, win rate, realized P&L, habit flags by type, the
   payoff ratio (average win over average loss), turnover against the
@@ -247,15 +294,49 @@ This entry was built entirely during the hackathon window (from 1 Dec):
   plain-text summary.
 - The What's Cooking panel: CoinGecko trending narratives with
   snapshot-diffed freshness labels, folded into the same app.
+- The **Wallet Mirror**: the same engine run server-side over a real
+  wallet's reconstructed swaps (90 days / 300 swaps), recognition-only,
+  with on-chain proof receipts for individual flags.
+- The **free-feed failover layer** and the **Market Mood** section:
+  DexScreener, Jupiter, DeFiLlama, Helius, RugCheck and GeckoTerminal
+  supplementing CoinGecko under the honesty rules in
+  [docs/data-providers.md](docs/data-providers.md), plus the Fear &
+  Greed meter.
+- The **first-visit sample preload**: a graded sample history loaded
+  for new visitors, badged as a sample, one tap back to their own desk.
+
+## Testing
+
+**726 checks, all passing**, in five zero-dependency suites:
+
+| Suite | Checks | Run |
+| --- | --- | --- |
+| Desk end-to-end | 395 | `npm test` |
+| Mirror (API + service) | 86 | `npm run test:mirror` |
+| Mirror engine | 146 | `node test/mirror-engine.test.js` |
+| Mirror proof receipts | 14 | `npm run test:proof` |
+| Calibration | 28 | `npm run test:calibration` |
+| Data feeds / failover | 57 | `npm run test:feeds` |
+
+The calibration suite runs scripted trader archetypes through the
+grading engine to prove the scores separate them: a disciplined
+trader scores **100**, a disposition-effect trader **89**, a
+martingale **44**, a revenge tilter **75**, and an all-FOMO trader
+**0**; the shipped sample history computes to **52**. The feeds suite
+covers the failover layer against fixtures, so a fallback path is
+tested behaviour, not a hope.
 
 ## Project layout
 
 ```
-server.js          zero-dependency Node server: static hosting + CoinGecko proxy + /api/cooking
+server.js          zero-dependency Node server: static hosting + CoinGecko proxy + API routes
+feeds.js           the free-feed failover layer (DexScreener / Jupiter / DeFiLlama / GeckoTerminal / RugCheck / mood)
+mirror/            Wallet Mirror, server-side: reconstruction, engine, proof receipts (see mirror/README.md)
 public/index.html  single-page app shell
-public/app.js      screener, What's Cooking panel, paper account (localStorage), decision log, wallet connect
+public/app.js      screener, What's Cooking, paper account (localStorage), decision log, habit engine, wallet connect
 public/styles.css  styling
-test/e2e.test.js   zero-dependency end-to-end suite (npm test)
+test/              the five suites above (e2e, calibration, mirror, mirror-engine, mirror-proof, feeds)
+docs/              data-providers.md (source order + honesty rules), calibration baseline, screenshots
 .env.example       environment template (copy to .env)
 BUILD-PLAN.md      what remains to reach the demo deadline
 data/              runtime snapshots for What's Cooking (gitignored, created by the server)
