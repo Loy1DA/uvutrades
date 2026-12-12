@@ -31,11 +31,14 @@ function coverage() {
 /**
  * Open-side flags for one buy, computed BEFORE the ledger update (app.js
  * 1934 → 1949). `view` = { lastCloseByCoin, lastClose, lastFullCloseByCoin,
- * position: {qty, entryPrice} | null } with JS Numbers (flag-engine boundary).
+ * entries, position: {qty, entryPrice} | null } with JS Numbers (flag-engine
+ * boundary). `entries` is the running entry list, handed to the engine as
+ * its log: since the Phase 1 severity bands the Averaging-down flag counts
+ * prior adds from the log, exactly as the desk counts them from its own.
  */
 function openFlags(view, { mint, ts, sizeUsd, price }) {
   const state = {
-    log: [], cash: 0, realized: 0,
+    log: view.entries || [], cash: 0, realized: 0,
     lastCloseByCoin: view.lastCloseByCoin,
     lastClose: view.lastClose,
     lastFullCloseByCoin: view.lastFullCloseByCoin,

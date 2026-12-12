@@ -47,6 +47,7 @@ function analyse(swaps, config = {}) {
       // Flags BEFORE the ledger update (app.js 1934 → 1949).
       const flags = openFlags({
         ...view,
+        entries,
         position: pos ? { qty: D.toNumber(pos.qty), entryPrice: D.toNumber(pos.avg) } : null,
       }, { mint: s.mint, ts: s.ts, sizeUsd: D.toNumber(usd), price: D.toNumber(price) });
       const rec = { swapId: s.id, mint: s.mint, mintShort: s.mintShort, ts: s.ts, qty, usd, consumed: ZERO, slices: [], flags, entryIndex: entries.length };
@@ -109,7 +110,7 @@ function analyse(swaps, config = {}) {
       sl.open.slices.push({ closeIndex: entryIndex, swapId: s.id, qty: sl.qty, pnl: sp });
     });
     realized = D.add(realized, pnl);
-    view.lastCloseByCoin = { ...view.lastCloseByCoin, [s.mint]: { ts: s.ts, pnl: pnlNum } };
+    view.lastCloseByCoin = { ...view.lastCloseByCoin, [s.mint]: { ts: s.ts, pnl: pnlNum, sizeUsd: D.toNumber(closeSizeAtEntry) } };
     view.lastClose = { ts: s.ts, pnl: pnlNum, sizeUsd: D.toNumber(closeSizeAtEntry) };
     if (full) {
       view.lastFullCloseByCoin = { ...view.lastFullCloseByCoin, [s.mint]: { ts: s.ts, pnl: pnlNum } };
@@ -178,6 +179,33 @@ function reportFor(entries, realized, cfg, opens) {
   const credits = pe.get('CREDIT_TYPES')
     .filter((t) => creditReceipts.has(t))
     .map((t) => ({ type: t, count: creditReceipts.get(t).length, receipts: creditReceipts.get(t) }));
+  // Career patterns (Phase 1 parity with the desk): the four patterns
+  // over the part of the window OLDER than the most recent 20 swaps'
+  // opens, priced at half their band price, rounded down — the same
+  // half-weight rule the desk's career layer uses. Labelled for what it
+  // is: the Mirror shows no score (WQ-10), so these are reported, never
+  // deducted. Silent when the window holds 20 or fewer opens.
+  let careerPatterns = [];
+  const openTsList = entries.filter((e) => e.type === 'open').map((e) => e.ts);
+  if (openTsList.length > 20) {
+    const windowStartTs = openTsList[openTsList.length - 20];
+    const careerEntries = entries.filter((e) => e.ts < windowStartTs);
+    careerPatterns = pe.withState(mirrorState, (g) => {
+      const out = [];
+      for (const [label, sentenceFn] of [
+        ['Disposition effect', 'dispositionSentence'],
+        ['Tilt window', 'tiltSentence'],
+        ['Martingale escalation', 'martingaleSentence'],
+        ['Pace break', 'paceSentence'],
+      ]) {
+        const sentence = g(sentenceFn)(careerEntries);
+        if (sentence) {
+          out.push({ type: label, points: Math.floor(g('patternPoints')(label, careerEntries) / 2), sentence });
+        }
+      }
+      return out;
+    });
+  }
   const out = {
     label: 'wallet',
     trades: r.trades,
@@ -195,6 +223,7 @@ function reportFor(entries, realized, cfg, opens) {
     flipFlops: r.flipFlops,
     exitStyle: r.exitStyle,
     patterns: { disposition: r.disposition, tilt: r.tilt, martingale: r.martingale, pace: r.pace, tiltCloseTs },
+    careerPatterns,
     notRun: [
       { stat: 'Turnover', reason: 'a wallet has no starting paper account' },
       { stat: 'Plan fidelity (reasons, exit plans, trade mix, reason split)', reason: 'wallet trades carry no typed reason or exit plan' },

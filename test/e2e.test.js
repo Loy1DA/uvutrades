@@ -780,11 +780,13 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   g7('trade-cancel')._handlers.click();
   const topEntry = await open7('toppy', 500);
   check('bought-the-top flag fires at 99% of the 7-day high', topEntry.flags.join(' ').includes('Bought the top'));
-  // Boundary: 97 is outside the 2% zone — no flag (averaging down fires instead)
-  toppyPrice = 97;
+  // Boundary (Phase 1 bands): the zone is range position — price 94 sits
+  // at 88% of the 50–100 range, below the 90% line — no flag (averaging
+  // down fires instead). At 97 the flag WOULD fire now, at the −2 band.
+  toppyPrice = 94;
   await run7('loadMarkets()');
   const belowTop = await open7('toppy', 500);
-  check('no bought-the-top flag just below 98% of the high', !belowTop.flags.join(' ').includes('Bought the top'));
+  check('no bought-the-top flag below 90% of the 7-day range', !belowTop.flags.join(' ').includes('Bought the top'));
   check('averaging-down flag fires when adding below the entry price', belowTop.flags.join(' ').includes('Averaging down'));
 
   // Averaging down on a clean coin: fires below entry, silent above it
@@ -920,11 +922,14 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   // stay out of this measurement by construction):
   //   1. open A $1000 @100            flags: none (clean)
   //   2. close A @80                  P&L -200 (proceeds 800)
-  //   3. open A $1500 @80             flags: revenge (-6), sizing up after a loss (-5)
+  //   3. open A $1500 @80             flags: revenge (-6, re-entry inside 5 min),
+  //                                   sizing up after a loss (-5, ratio 1.5x)
   //   4. close A @100                 P&L +375 (proceeds 1875)
-  //   5. open B $1600 @50             flags: sizing up after a win (-4)
-  //   => score 100 - 15 = 85; payoff (375) / (200) = 1.88;
-  //      turnover (4100 opens + 2675 closes) / 10000 = 0.6775; clean 1 of 3.
+  //   5. open B $1800 @50             flags: sizing up after a win (-3, ratio 1.2x)
+  //   => score 100 - 14 = 86; payoff (375) / (200) = 1.88;
+  //      turnover (4300 opens + 2675 closes) / 10000 = 0.6975; clean 1 of 3.
+  //   (Phase 1 severity bands price each flag from its printed evidence;
+  //   the pre-bands flat prices were -6 / -5 / -4 = 85.)
   const t10 = buildContext();
   const g10 = t10.getEl, run10 = t10.run;
   let aPrice = 100;
@@ -969,32 +974,32 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   await close10('sc-a');
   check('scripted winning close books +$375', run10('state.realized') === 175);
   run10('state.lastTradeAt = 0');
-  const houseOpen = await open10('sc-b', 1600);
+  const houseOpen = await open10('sc-b', 1800);
   check('scripted third open carries exactly the house-money flag',
     houseOpen.flags.length === 1 && houseOpen.flags.join(' ').includes('Sizing up after a win'));
 
   const rep10 = run10('habitReport()');
   check('payoff ratio is avg win over avg loss (375 / 200 = 1.88)', rep10.payoffRatio === 1.88);
-  check('turnover counts opens + closes against the starting account', Math.abs(rep10.turnover - 0.6775) < 0.001);
+  check('turnover counts opens + closes against the starting account', Math.abs(rep10.turnover - 0.6975) < 0.001);
   check('clean trades counts flag-free opens', rep10.cleanTrades === 1 && rep10.trades === 3);
-  check('habit score math is exact (100 - 6 - 5 - 4 = 85)', rep10.score && rep10.score.value === 85);
+  check('habit score math is exact (100 - 6 - 5 - 3 = 86, severity bands)', rep10.score && rep10.score.value === 86);
   check('deduction list is grouped by type with points',
     JSON.stringify(rep10.score.deductions) === JSON.stringify([
       { type: 'Revenge trades', count: 1, points: 6 },
       { type: 'Sizing up after a loss', count: 1, points: 5 },
-      { type: 'Sizing up after a win', count: 1, points: 4 },
+      { type: 'Sizing up after a win', count: 1, points: 3 },
     ]));
   check('report card renders the big score and its deductions',
     g10('habit-report').innerHTML.includes('score-big') &&
     g10('habit-report').innerHTML.includes('Revenge trades ×1 — −6') &&
-    g10('habit-report').innerHTML.includes('Sizing up after a win ×1 — −4'));
+    g10('habit-report').innerHTML.includes('Sizing up after a win ×1 — −3'));
   check('report card renders payoff ratio, turnover and clean trades',
     g10('habit-report').innerHTML.includes('1.88') &&
     g10('habit-report').innerHTML.includes('Turnover: 0.7× your starting account') &&
     g10('habit-report').innerHTML.includes('Clean trades: 1 of 3'));
   const text10 = run10('reportToText()');
   check('report text contains the score line and deductions',
-    text10.includes('Habit score: 85/100') && text10.includes('Deductions: Revenge trades ×1 — −6'));
+    text10.includes('Habit score: 86/100') && text10.includes('Deductions: Revenge trades ×1 — −6'));
   check('report text contains payoff ratio, turnover and clean trades',
     text10.includes('Payoff ratio: 1.88') && text10.includes('Turnover: 0.7× your starting account') && text10.includes('Clean trades: 1 of 3'));
 
@@ -1045,7 +1050,11 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   const scoreEntries = [
     mkOpen({ ts: 0, sizeUsd: 100, flags: ['⚑ Possible revenge trade — again'] }),
     mkOpen({ ts: H, sizeUsd: 100 }), mkOpen({ ts: 2 * H, sizeUsd: 100 }),
-    mkClose({ ts: 3 * H, pnl: 50, sizeUsd: 1050, exitTarget: 0.2, exitStop: -0.1, planVerdict: 'on plan' }),
+    // The revenge open starts a tilt episode (Phase 1): no credit
+    // accrues inside it, and the opens at +1h/+2h extend it (it ends
+    // 4h after the LAST open, +6h), so the on-plan close sits at +7h —
+    // this check measures the formula, not the episode rule.
+    mkClose({ ts: 7 * H, pnl: 50, sizeUsd: 1050, exitTarget: 0.2, exitStop: -0.1, planVerdict: 'on plan' }),
   ];
   check('credits: score formula is 100 − deductions + credits (100 − 6 + 1 = 95)',
     (() => { const s = runC(`scoreFor(${JSON.stringify(scoreEntries)}, 3)`); return s.value === 95 && s.deductionPoints === 6 && s.creditPoints === 1; })());
@@ -1054,9 +1063,47 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check('credits: the score still floors at 0 when deductions swamp credits',
     (() => { const bad = [0, 1, 2].map((i) => mkOpen({ ts: i * H, sizeUsd: 100, flags: Array(6).fill('⚑ Possible revenge trade — again') })); const s = runC(`scoreFor(${JSON.stringify(bad)}, 3)`); return s.value === 0; })());
 
+  // ---- Phase 1: episode-aware credits, the reload rule, career layer ----
+  // A revenge open starts a tilt episode; behavior inside it earns
+  // nothing, however clean it looks. The same on-plan close earns its
+  // credit only once the episode has ended (4h after the last open).
+  const epInside = [
+    mkOpen({ ts: 0, sizeUsd: 100, flags: ['⚑ Possible revenge trade — you closed this token at a loss ($-50.00) 2 min ago. Same token, fresh wound: is this the plan, or the feeling?'] }),
+    mkClose({ ts: 1 * H, pnl: 50, sizeUsd: 1050, exitTarget: 0.2, exitStop: -0.1, planVerdict: 'on plan' }),
+  ];
+  check('episodes: an on-plan close inside a tilt episode earns no credit',
+    JSON.stringify(typesOf(epInside)) === '[]');
+  const epAfter = [
+    mkOpen({ ts: 0, sizeUsd: 100, flags: ['⚑ Possible revenge trade — you closed this token at a loss ($-50.00) 2 min ago. Same token, fresh wound: is this the plan, or the feeling?'] }),
+    mkClose({ ts: 5 * H, pnl: 50, sizeUsd: 1050, exitTarget: 0.2, exitStop: -0.1, planVerdict: 'on plan' }),
+  ];
+  check('episodes: the same close after the episode ends earns its credit',
+    JSON.stringify(typesOf(epAfter)) === '["Followed the plan"]');
+  // The reload rule: after a losing streak on SOL, a LARGER SOL re-entry
+  // hours later is a reload, not a walk-away. A different token (or a
+  // smaller return) still earns it.
+  check('episodes: a larger same-token re-entry after the pause is a reload — no Walked away',
+    JSON.stringify(typesOf([...lossPair, mkOpen({ ts: 600000 + 5 * H, sizeUsd: 1500 })])) === '[]');
+  check('episodes: a post-pause open on a different token still earns Walked away',
+    JSON.stringify(typesOf([...lossPair, mkOpen({ ts: 600000 + 5 * H, symbol: 'eth', name: 'Ethereum', sizeUsd: 1500 })])) === '["Walked away"]');
+  // Career layer: patterns over pre-window entries deduct at half their
+  // band price (R = 3000/30 = 100 → band 16 → half 8), as their own line.
+  const careerSlice = [
+    mkClose({ ts: 0, pnl: 10, sizeUsd: 1010, holdMs: 30 * 60000 }),
+    mkClose({ ts: 1 * H, pnl: 12, sizeUsd: 1012, holdMs: 30 * 60000 }),
+    mkClose({ ts: 2 * H, pnl: -10, sizeUsd: 990, holdMs: 3000 * 60000 }),
+    mkClose({ ts: 3 * H, pnl: -12, sizeUsd: 988, holdMs: 3000 * 60000 }),
+  ];
+  const windowSlice = [0, 1, 2].map((i) => mkOpen({ ts: 10 * H + i * H, sizeUsd: 100 }));
+  check('career layer: a pre-window disposition pattern deducts at half its band price, on its own line',
+    (() => { const s = runC(`scoreFor(${JSON.stringify(windowSlice)}, 3, ${JSON.stringify(careerSlice)})`);
+      return s.careerDeductions.length === 1 && s.careerDeductions[0].type === 'Disposition effect' &&
+        s.careerDeductions[0].points === 8 && s.deductionPoints === 8 && s.value === 92; })());
+
   // You vs You parity: the same credit must count in BOTH periods.
-  // Each slice below carries one chasing flag (−4) and earns one
-  // steady-sizing credit (+1): both periods read 97, not 96.
+  // Each slice below carries one chasing flag (a +9% raw chase, priced
+  // −3 by the Phase 1 severity band; flat −4 before the bands) and
+  // earns one steady-sizing credit (+1): both periods read 98, not 97.
   const tY = buildContext();
   const runY = tY.run;
   const chase = ['⚑ Chasing green — this token is already up +9.00% in 24h.'];
@@ -1066,8 +1113,8 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   ];
   runY(`state.log = ${JSON.stringify(yLog)}`);
   const uvuY = runY('habitReport().uvu');
-  check('credits: You vs You counts credits in both periods (97 vs 97, not 96)',
-    uvuY && uvuY.prior === 97 && uvuY.recent === 97 && uvuY.delta === 0);
+  check('credits: You vs You counts credits in both periods (98 vs 98, not 97)',
+    uvuY && uvuY.prior === 98 && uvuY.recent === 98 && uvuY.delta === 0);
   check('credits: the text report prints the credits line and evidence',
     runY('reportToText()').includes('Credits earned: Steady sizing ×5 — +5') &&
     runY('reportToText()').includes('✓ Steady sizing:'));
@@ -1105,7 +1152,9 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check('chasing flag fires on the excess move, citing Bitcoin',
     g11b('modal-flags').innerHTML.includes('Chasing green') && g11b('modal-flags').innerHTML.includes('Bitcoin'));
 
-  // You vs You delta: 3 flagged opens, then 3 clean ones → +12.
+  // You vs You delta: 3 flagged opens, then 3 clean ones → +9.
+  // (The chase is a raw +12% with no Bitcoin in the list: the Phase 1
+  // band prices it −3, so the flagged period reads 91, not 88.)
   const t11c = buildContext();
   const g11c = t11c.getEl, run11c = t11c.run;
   t11c.setFetch(async (url) => url.includes('/api/markets')
@@ -1118,8 +1167,8 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   await open11c('up'); await open11c('up'); await open11c('up');
   await open11c('flat'); await open11c('flat'); await open11c('flat');
   const uvu11 = run11c('habitReport().uvu');
-  check('You vs You delta compares the recent opens with the ones before (+12)',
-    uvu11 && uvu11.prior === 88 && uvu11.recent === 100 && uvu11.delta === 12);
+  check('You vs You delta compares the recent opens with the ones before (+9)',
+    uvu11 && uvu11.prior === 91 && uvu11.recent === 100 && uvu11.delta === 9);
   check('report card renders the You vs You line', g11c('habit-report').innerHTML.includes('You vs You'));
 
   // Martingale: each new loss answered with a bigger trade.
@@ -2033,20 +2082,20 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check('sample: realized P&L foots against the closes',
     Math.abs(runS('state.realized') - runS('state.log.filter((e) => e.type === "close").reduce((s, e) => s + e.pnl, 0)')) < 0.001);
   const repS = runS('habitReport()');
-  check('sample: habit score is 71 — 100 minus 40 of deductions plus 11 of credits',
-    repS.score && repS.score.value === 71 && repS.score.deductions.length === 8 &&
-    repS.score.deductionPoints === 40 && repS.score.creditPoints === 11 &&
-    gS('habit-report').innerHTML.includes('score-big">71<'));
-  check('hero card: the sample fills the hero with the same computed report (71, −40/+11, YvY 92 vs 80)',
-    gS('hero-score-num').textContent === '71' &&
-    gS('hero-score-note').textContent.includes('−40 in deductions · +11 in credits') &&
-    gS('hero-uvu-recent').textContent === '92' && gS('hero-uvu-prior').textContent === '80' &&
-    gS('hero-uvu-note').textContent.includes('Delta +12'));
+  check('sample: habit score is 52 — 100 minus 59 of deductions plus 11 of credits (baseline v2)',
+    repS.score && repS.score.value === 52 && repS.score.deductions.length === 8 &&
+    repS.score.deductionPoints === 59 && repS.score.creditPoints === 11 &&
+    gS('habit-report').innerHTML.includes('score-big">52<'));
+  check('hero card: the sample fills the hero with the same computed report (52, −59/+11, YvY 76 vs 72)',
+    gS('hero-score-num').textContent === '52' &&
+    gS('hero-score-note').textContent.includes('−59 in deductions · +11 in credits') &&
+    gS('hero-uvu-recent').textContent === '76' && gS('hero-uvu-prior').textContent === '72' &&
+    gS('hero-uvu-note').textContent.includes('Delta +4'));
   check('hero card: flag chips carry every deduction line with its points, credit chips every credit',
     repS.score.deductions.every((d) => gS('hero-flag-chips').innerHTML.includes(`${d.type} ×${d.count} · −${d.points}`)) &&
     repS.score.credits.every((c) => gS('hero-credit-chips').innerHTML.includes(`${c.type} ×${c.count} · +${c.points}`)) &&
     gS('hero-flag-chips').innerHTML.includes('hchip-flag') &&
-    gS('hero-credit-chips').innerHTML.includes('Steady sizing ×9 · +5'));
+    gS('hero-credit-chips').innerHTML.includes('Steady sizing ×7 · +5'));
   check('hero card: the caught-it callout quotes the newest flag the engine caught in the window',
     !gS('hero-callout').classList.contains('hidden') &&
     gS('hero-callout-text').textContent.includes('⚑'));
@@ -2055,26 +2104,26 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       ['Followed the plan', 2, 2],
       ['Cut it clean', 1, 1],
       ['Took profit at target', 2, 2],
-      ['Steady sizing', 9, 5],
+      ['Steady sizing', 7, 5],
       ['Walked away', 1, 1],
     ]) && gS('habit-report').innerHTML.includes("What's working") &&
-    gS('habit-report').innerHTML.includes('Steady sizing ×9 — +5'));
-  check('sample: You vs You shows the later stretch improving (+12, both periods on the two-sided formula)',
-    repS.uvu && repS.uvu.recent === 92 && repS.uvu.prior === 80 && repS.uvu.delta === 12 &&
+    gS('habit-report').innerHTML.includes('Steady sizing ×7 — +5'));
+  check('sample: You vs You shows the later stretch improving (+4, both periods on the two-sided formula)',
+    repS.uvu && repS.uvu.recent === 76 && repS.uvu.prior === 72 && repS.uvu.delta === 4 &&
     gS('habit-report').innerHTML.includes('You vs You:'));
   const flagCount = (label) => { const f = repS.flagsByType.find((x) => x.type === label); return f ? f.count : 0; };
   check('sample: the scripted flags all fired (revenge, chasing green, herd, top, bottom, averaging down)',
     flagCount('Revenge trades') === 1 && flagCount('Chasing green') === 1 &&
     flagCount('Herd checks') === 1 && flagCount('Bought the top') === 1 &&
     flagCount('Sold the bottom') === 1 && flagCount('Averaging down') === 1);
-  check('sample: sizing up after a loss fired on the revenge, chase and martingale trades',
-    flagCount('Sizing up after a loss') === 3 && repS.flagsTotal === 9);
+  check('sample: sizing up after a loss fired on the revenge, chase and martingale trades — and, clock-free since Phase 1, on four later size-ups after losses',
+    flagCount('Sizing up after a loss') === 7 && repS.flagsTotal === 13);
   check('sample: disposition, tilt and martingale patterns all fire (pace does not)',
     !!(repS.disposition && repS.tilt && repS.martingale) && repS.pace === null);
   check('sample: exit plans judged — 3 on plan, 1 past target',
     repS.planVerdicts.judged === 4 && repS.planVerdicts.onPlan === 3 && repS.planVerdicts.pastTarget === 1);
-  check('sample: stated plans on 8 opens, 18 clean trades',
-    repS.plannedOpens === 8 && repS.cleanTrades === 18);
+  check('sample: stated plans on 8 opens, 15 clean trades (clock-free sizing flags three more opens than the 30-minute rule did)',
+    repS.plannedOpens === 8 && repS.cleanTrades === 15);
   check('sample: the seeded account is what got saved',
     runS("localStorage.getItem('uvutrades.v1')").includes('"sample":true'));
   // Loading the sample first saved the desk it started from — here a
@@ -2087,7 +2136,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   // overwrite the saved desk with sample state.
   gS('sample-btn')._handlers.click();
   check('sample: reloading over the sample rebuilds the same history',
-    runS('state.log.length') === 41 && runS('habitReport().score.value') === 71);
+    runS('state.log.length') === 41 && runS('habitReport().score.value') === 52);
   check('sample: reloading the sample does not overwrite the saved desk',
     JSON.parse(runS("localStorage.getItem('uvutrades.v1.desk-backup')")).cash === 10_000 &&
     JSON.parse(runS("localStorage.getItem('uvutrades.v1.desk-backup')")).log.length === 0);

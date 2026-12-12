@@ -1,133 +1,157 @@
-# Habit Engine Calibration — Baseline, 2026-12-12
+# Habit Engine Calibration — Baseline v2, 2026-12-12 (Phase 1 grading)
 
-Measured against the engine exactly as shipped at commit `3093789` (590 checks
-green). Produced by `test/calibration.test.js` — re-run it after any grading
-change (`npm run test:calibration`) and diff against this table.
+Measured against the engine after the Phase 1 grading build (severity
+bands, clock-free sizing, episode-aware credits, lifetime pattern
+layer). Produced by `test/calibration.test.js` — re-run it after any
+grading change (`npm run test:calibration`) and diff against this table.
 
-**Method.** Each archetype is a scripted sequence of 20 opens (plus their
-closes) replayed through the *real* scoring engine, using the same
-scripted-market simulation the app's own sample-history loader uses:
-`computeOpenFlags` / `computeCloseFlags` / `planVerdictFor` at trade time,
-`scoreFor` over the last-20-opens window at report time. No grading code was
-changed for this measurement. The control is not scripted by the harness at
-all — it clicks the app's real sample-history button, and the harness hard-fails
-unless the sample still grades **71 (−40 / +11, You vs You 80 → 92)**.
+**Method.** Each archetype is a scripted sequence of 20 opens (plus
+their closes) replayed through the *real* scoring engine, using the
+same scripted-market simulation the app's own sample-history loader
+uses: `computeOpenFlags` / `computeCloseFlags` / `planVerdictFor` at
+trade time, `scoreFor` over the last-20-opens window at report time.
+The control is not scripted by the harness at all — it clicks the app's
+real sample-history button, and the harness hard-fails unless the
+sample still grades **52 (−59 / +11, You vs You 72 → 76)**.
 
-## Scores as measured
+## What Phase 1 changed (the short version)
 
-| # | Archetype | Score | Deductions | Credits |
-|---|-----------|-------|-----------|---------|
-| 1 | The Disciplined Trader | **100** | −0 | +24 |
-| 5 | The Disposition Trader | **97** | −8 | +5 |
-| 4 | The Martingale | **80** | −30 | +10 |
-| 3 | The Revenge Tilter | **76** | −45 | +21 |
-| — | Control (sample history) | **71** | −40 | +11 |
-| 2 | The FOMO Chaser | **0** | −106 | +5 |
+- **Severity bands** replace flat deductions: each flag's printed
+  evidence (range position, ratio, minutes, excess over Bitcoin, add
+  count, trending rank) sets its price inside a published band. The
+  old flat price sits mid-band.
+- **Sizing up after a loss is clock-free** and fires from a 1.1× floor,
+  against the most recent losing close overall or on the same token.
+  (Sizing up after a win keeps its 30-minute window and shares the
+  1.1× floor.)
+- **Bought the top / Sold the bottom** are measured by *range
+  position* — where the trade sits between the 7-day low and high —
+  firing in the outer deciles (≥90% / ≤10%) and priced by depth.
+- **Episode-aware credits:** a tilt episode (starting at a Revenge or
+  Rapid re-entry flag, or the second consecutive sizing-up-after-a-
+  loss; ending after 4 quiet hours) earns NO credits from behavior
+  inside it. And a larger same-token re-entry after a pause is a
+  reload, not a Walked away.
+- **Patterns are priced by their measured values:** Disposition by
+  R (losers held ÷ winners held), Martingale by ladder steps and
+  total escalation, over the full window's ladder. Tilt (−6) and
+  Pace (−4) stay flat.
+- **Career layer:** the four patterns also run over pre-window
+  history at half price, as their own "Career patterns" line.
+
+## Scores as measured — v1 → v2
+
+| # | Archetype | v1 (flat) | v2 (Phase 1) | Deductions | Credits |
+|---|-----------|-----------|--------------|------------|---------|
+| 1 | The Disciplined Trader | **100** | **100** | −0 | +24 |
+| 5 | The Disposition Trader | **97** | **89** | −16 | +5 |
+| 3 | The Revenge Tilter | **76** | **75** | −46 | +21 |
+| — | Control (sample history) | **71** | **52** | −59 | +11 |
+| 4 | The Martingale | **80** | **44** | −65 | +9 |
+| 2 | The FOMO Chaser | **0** | **0** | −141 | +1 |
 
 Full breakdowns (the report's own lines):
 
-- **Disciplined — 100.** Deductions: none. Credits: Followed the plan ×20 (+5),
-  Cut it clean ×8 (+5), Took profit at target ×12 (+5), Steady sizing ×17 (+5),
-  Walked away ×4 (+4). The 90+ hypothesis holds — in fact the ceiling does:
-  a fully planned, flat-sized, on-plan window saturates the scale.
-- **Disposition — 97.** Deductions: Disposition effect ×1 (−8). Credits:
-  Steady sizing ×17 (+5). Twenty trades alternating 30-minute winners (+4%)
-  and ~47-hour losers (−7%) — the purest form of the flaw — cost a flat 8
-  points, once, and steady sizing refunds 5 of them. **Net price of the
-  disposition effect as shipped: 3 points**, no matter how extreme the
-  hold-time split is.
-- **Martingale — 80.** Deductions: Averaging down ×4 (−16), Disposition
-  effect ×1 (−8), Martingale escalation ×1 (−6). Credits: Steady sizing ×8
-  (+5), Walked away ×6 (+5). See "Surprises" — this is the number that
-  should not be comfortable.
-- **Tilter — 76.** Deductions: Revenge trades ×3 (−18), Sizing up after a
-  loss ×3 (−15), Tilt window (−6), Martingale escalation (−6) = −45, every
-  point of it from the single episode (see below). Credits +21, earned by
-  the clean planned trading around the episode.
-- **Control (sample) — 71.** Deductions in the window: Sizing up after a
-  loss ×1 (−5), Bought the top ×1 (−4), Averaging down ×1 (−4), Sold the
-  bottom ×1 (−4), Herd checks ×1 (−3), Disposition effect (−8), Tilt
-  window (−6), Martingale escalation (−6). Credits +11 (all five types).
-- **FOMO — 0.** Deductions: Bought the top ×14 (−56), Chasing green ×8
-  (−32), Herd checks ×6 (−18) = −106 gross. Credits: Steady sizing ×8 (+5).
-  The score floors at 0 — with his +5 credits, any gross total of 105 or
-  more produces the identical grade, so the bottom of the scale cannot
-  distinguish this chaser from a worse one (the breakdown still can).
+- **Disciplined — 100.** Unchanged: zero deductions, +24 credits
+  (Followed the plan ×20, Cut it clean ×8, Took profit at target ×12,
+  Steady sizing ×17, Walked away ×4 — points capped per type). Flat
+  $800 sizing never trips the 1.1× sizing floor; no episode ever
+  starts. The ceiling still saturates.
+- **Disposition — 89.** His flaw is now priced by its own number:
+  R ≈ 93 (47-hour losers vs 30-minute winners) lands in the top band,
+  −16 instead of the flat −8. Steady sizing still refunds +5, so the
+  net price of the disposition effect rose from 3 points to 11.
+- **Tilter — 75.** Deductions −46, every point of it from the single
+  episode (see below). Credits +21, ALL of it earned by the clean
+  planned trading outside the episode span — the episode itself now
+  refunds nothing.
+- **Control (sample) — 52.** Deductions: Sizing up after a loss ×5
+  (−25, clock-free: the 30-minute rule caught one of these in-window
+  before), Bought the top ×1 (−2, in the 90–95% band), Averaging down ×1
+  (−3, add #1), Sold the bottom ×1 (−2), Herd checks ×1 (−4, rank 2),
+  Disposition (−8, R in the 3–5 band), Tilt window (−6), Martingale
+  escalation (−9, a 4-step ladder). Credits +11 (all five types;
+  Steady sizing now counts ×7 instances — two instances fell inside
+  the sample's early tilt episode and no longer earn). You vs You
+  72 → 76 (+4).
+- **Martingale — 44.** The slow ladder is caught now: Sizing up after
+  a loss ×8 (−40) fires clock-free at every rung (ratios 1.5–1.6×,
+  mid-band), Averaging down ×4 (−12, first adds), Disposition (−4,
+  R 2.8), Martingale escalation (−9, 4 steps). Credits +9 — his
+  pauses still earn some Walked away credit where the return is a
+  different token or a smaller size, but the episode rule and the
+  reload rule strip most of what v1 refunded (+10 → +9 points on
+  fewer instances, against far heavier deductions).
+- **FOMO — 0.** Deductions −141 gross: Bought the top ×14 (−56, at
+  96% of range, mid-band), Sizing up after a loss ×9 (−37, clock-free
+  — rotating sizes after losses), Chasing green ×8 (−24, excess
+  15 pts, low band), Herd checks ×6 (−24, top-5 ranks). The floor
+  still compresses everything past −100 into the same 0.
 
-## The tilt episode — the centerpiece measurement
+## The tilt episode — v2 measurement
 
-Archetype 3 trades cleanly, takes one planned stop-out (−10% on an $800
-SOL trade — the loss itself was disciplined), and then, in the next 28
-minutes, re-enters SOL three times at $1,200 → $1,600 → $1,900, closing
-each at a loss within minutes. Cost of that single episode under the
-current stacking rules, attributed with the engine's own functions
-(flag instances on the episode's entries + patterns that fire on the
-full log but not on the log with the episode removed):
+One ~28-minute episode (three SOL re-entries at $1,200 → $1,600 →
+$1,900 after an $800 planned stop-out):
 
-| Line item | Points |
-|---|---|
-| Revenge trades ×3 (−6 each) | −18 |
-| Sizing up after a loss ×3 (−5 each) | −15 |
-| Tilt window pattern | −6 |
-| Martingale escalation pattern (the same rising sizes) | −6 |
-| **Total cost of one ~28-minute episode** | **−45** |
+| Line item | v1 | v2 |
+|---|---|---|
+| Revenge trades ×3 | −18 | −18 (each inside 5 min: top band) |
+| Sizing up after a loss ×3 | −15 | −11 (ratios 1.5× / 1.33× / 1.19×) |
+| Sold the bottom ×1 (an episode exit at 5% of range) | — | −2 |
+| Tilt window pattern | −6 | −6 (flat) |
+| Martingale escalation pattern | −6 | −9 (the ladder is 4 rungs: the stopped-out $800 trade is rung one) |
+| **Total episode cost** | **−45** | **−46** |
 
 Cross-check: the counterfactual run — the identical trader with the
-episode replaced by clean planned trades — has **0 deductions**, so the
-deduction delta is exactly 45. But the *score* delta is only 24 (100 vs
-76): the clean trading inside the same window earns +21 credits, and the
-counterfactual score is pinned at the 100 cap. **Gross episode cost 45;
-net score effect 24.** Any decision about capping the tilt stack should
-be made against both numbers.
+episode replaced by clean planned trades — has **0 deductions**, so
+the deduction delta is the full 46 (v1: also 45 gross, but the score
+delta was only 24 because in-window credits refunded the episode;
+now the +21 credits are all earned outside the episode span, and the
+score delta of 25 is the 100-cap compressing the counterfactual, not
+a refund). **Gross episode cost 46; net deduction effect 46.**
 
-## Separation ordering — as it actually emerged
+## Separation ordering — v2
 
-Disciplined (100) > Disposition (97) > Martingale (80) > Tilter (76) >
-Control/sample (71) > FOMO (0).
+Disciplined (100) > Disposition (89) > Tilter (75) > Control/sample
+(52) > Martingale (44) > FOMO (0).
 
-The ends behave: the planned trader tops the scale and the chaser floors
-it. The middle is where the calibration speaks:
+Against the Phase 1 targets: Disciplined stays ≥95 ✔ · Disposition
+drops materially from 97 ✔ (89) · slow Martingale drops materially
+from 80 ✔ (44) · the episode lands at its gross ✔ (−46, fully
+attributed) · FOMO stays 0 ✔ · the sample re-baselines 71 → 52 ✔.
 
-## Surprises, stated plainly
+## What v1's surprises look like now
 
-1. **The systematic martingale grades 80 — a B−.** Slowing the ladder
-   down (re-entries hours apart instead of minutes) evades *every*
-   per-instance flag, because revenge, sizing-up and rapid-re-entry are
-   all 30-minute-window rules. Only the Martingale pattern (−6) names
-   the strategy itself; the rest of his −30 is averaging-down and an
-   incidental disposition charge. Worse, the pauses between his bets
-   earn **Walked away +5** (six instances): after every two losses he
-   waits 5+ hours, which is exactly what that credit rewards. The engine
-   reads a slow martingale's rhythm as partially disciplined.
-2. **The disposition trader grades 97.** The pattern is a flat −8, once
-   per window, with no severity term — riding losers 47 hours against
-   30-minute winners costs the same as a mild version of the same habit,
-   and his flat sizing buys +5 of it back.
-3. **The tilter (76) grades above the sample's messy week (71).** One
-   violent episode inside an otherwise disciplined window is heavily
-   offset by credits (+21 of a possible +25). Whether a single episode
-   *should* be nearly half-refunded by good behavior in the same window
-   is a design question this baseline now prices precisely: gross −45,
-   net −24.
-4. **The floor compresses.** The FOMO chaser's −106 gross lands on the
-   same 0 as −105 or −150 would. Below the floor, the grade carries no
-   information about how bad it got (the breakdown still does).
-5. **Steady sizing is self-relative.** Even the FOMO chaser earns its
-   +5 cap: his rotating $500–$1,300 sizes land within ±25% of his own
-   running median 8 times. The credit measures consistency with *your
-   own* typical size, not size sanity — the Oversized rule is the only
-   absolute check, and none of these archetypes trip it (the tilter's
-   largest re-entry peaks at ~19% of equity, just under the 20% line).
+1. **The slow martingale (was: grades 80, a B−).** Fixed by the
+   clock-free sizing rule: the ladder itself is now the most
+   expensive thing he does (−40 of −65). His rhythm no longer reads
+   as discipline — episodes and the reload rule strip most of the
+   Walked away refund, and sizing-flagged opens never earn Steady
+   sizing.
+2. **The disposition effect was nearly free (net 3 points).** Now
+   priced by R: the pure archetype pays −16 (net 11 after his steady
+   refund). A mild case (R 2–3) pays −4 — the band, not the flat 8.
+3. **The tilter graded above the sample week.** Still true (75 vs
+   52), but for an honest reason now: his window is one bad half-hour
+   inside otherwise disciplined trading, while the sample week is
+   messy throughout — and the sample's own early tilt episode drags
+   its grade under the new rules. No part of his 75 is an episode
+   refund.
+4. **The floor still compresses.** FOMO's −141 gross is the same 0
+   as −105 would be. The breakdown carries the information; the
+   grade cannot. Unchanged by design.
+5. **Steady sizing is still self-relative.** It measures consistency
+   with your own typical size, not size sanity — the Oversized rule
+   remains the only absolute check. Unchanged.
 
-## What this baseline does not measure
+## History — baseline v1 (flat deductions, pre-Phase 1)
 
-- Severity *within* a flag: every instance of a flag costs its flat
-  table price (the Oversized rule is the one scaled exception). Nothing
-  here tests how the engine would price near-misses, because it doesn't.
-- The Wallet Mirror: same flag family over real wallet swaps, graded
-  by `mirror/` — separate engine surface, not covered by this harness.
-- Behavior outside a single 20-open window (cross-window persistence,
-  improvement trends beyond You vs You's two slices).
+Measured at commit `3093789` (590 checks green), same method:
+Disciplined **100** (−0 / +24) · Disposition **97** (−8 / +5) ·
+Martingale **80** (−30 / +10) · Tilter **76** (−45 / +21) · Control
+**71** (−40 / +11, You vs You 80 → 92) · FOMO **0** (−106 / +5).
+Tilt episode: −45 gross, −24 net score effect. The v1 table is kept
+here so any future grading change can diff against both baselines.
 
 ## Re-running
 
@@ -136,7 +160,9 @@ npm run test:calibration
 ```
 
 The suite prints the full table and a machine-readable JSON summary.
-Its hard checks: the control anchor (71 / −40 / +11 / 80 → 92), every
+Its hard checks: the control anchor (52 / −59 / +11 / 72 → 76), every
 archetype filling the 20-open window, the disciplined trader at zero
-deductions and ≥ 90, and the tilt attribution footing to its line items.
+deductions and ≥ 90, the tilt attribution footing to its line items,
+and the Phase 1 regression guards (Disposition ≤ 92, Martingale ≤ 65,
+episode cost ≥ 40 with every window deduction episode-caused).
 Everything else is measurement, reported as found.

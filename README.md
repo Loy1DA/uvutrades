@@ -18,26 +18,43 @@ losing exit), rapid re-entries (buying back a token minutes after
 closing it), chasing green (buying a token whose 24h move beats
 Bitcoin's by >8 points — the excess over the market, not the weather),
 sizing up after a close — in the red (doubling down) or in profit
-(house money is still your money) — buying the top (within 2% of the
-token's 7-day high), averaging down into an underwater position, herd
-buys (purchasing a token that is trending right now), selling the
-bottom (exiting within 2% of the 7-day low), and oversized positions
-(one trade over 20% of the whole account, the one scaled deduction).
-Every flag prints the numbers that fired it. Four aggregate patterns
-watch the whole history: the disposition effect (winners cut much
-faster than losers are let run), the tilt window (a burst of trades in
-the half hour after a losing close), martingale escalation (each loss
-answered with a bigger trade), and the pace break (a burst far faster
+(house money is still your money) — buying the top (a buy in the top
+decile of the token's 7-day range), averaging down into an underwater
+position, herd buys (purchasing a token that is trending right now),
+selling the bottom (an exit in the bottom decile of the 7-day range),
+and oversized positions (one trade over 20% of the whole account).
+Every flag prints the numbers that fired it — and since the Phase 1
+severity bands, those numbers also *price* it: a revenge trade two
+minutes after a loss costs more than one at twenty-five minutes, a
+buy at 99% of the range costs more than one at 91%, and the third add
+to a losing position costs more than the first. Sizing up after a
+loss has no clock on it — a bigger trade after a losing close is the
+same behavior at minute 31 as at minute 3, so a slow ladder is still
+a ladder. Four aggregate patterns watch the whole history: the
+disposition effect (winners cut much faster than losers are let run,
+priced by how lopsided the holds are), the tilt window (a burst of
+trades in the half hour after a losing close), martingale escalation
+(each loss answered with a bigger trade, priced by the ladder's
+steps and total escalation), and the pace break (a burst far faster
 than your own usual pace). The Habit Report (below) totals it into a
 **Habit Score** out of 100 over your **last 20 opens** — older trades
 age out, so the grade can always be won back — with every deduction
 printed next to it, plus a **You vs You** delta: your recent opens
-scored against the ones right before them. The score runs both ways:
-five good habits — following the plan, cutting a loss clean at its
-stop, taking profit at the target, steady sizing, and walking away
-after a losing streak — earn points back (+1 each, capped at +5 per
-habit and +25 in total inside the window), printed as a "What's
-working" credits list with the same evidence standard as the flags. P&L is displayed in full —
+scored against the ones right before them. The patterns also run
+over the trades that aged out of the window, at half price, on their
+own "Career patterns" line — current form can be redeemed, but a
+long-carried pattern doesn't vanish the day it leaves the window.
+The score runs both ways: five good habits — following the plan,
+cutting a loss clean at its stop, taking profit at the target,
+steady sizing, and walking away after a losing streak — earn points
+back (+1 each, capped at +5 per habit and +25 in total inside the
+window), printed as a "What's working" credits list with the same
+evidence standard as the flags. One exception: credits are not
+earned mid-tilt — behavior inside a tilt episode (it starts at a
+revenge or rapid re-entry flag, or a second consecutive size-up
+after a loss, and ends after four quiet hours) earns nothing, and a
+bigger re-entry into the same token after a pause is a reload, not
+a walk-away. P&L is displayed in full —
 win rate, realized P&L, payoff ratio — and never scored: the grade
 judges decisions, not outcomes. The report also measures plan fidelity
 (how often you stated a plan, your results split by stated reason, and
@@ -223,7 +240,7 @@ This entry was built entirely during the hackathon window (from 1 Dec):
   streak, the trade mix, plan-fidelity lines (plan coverage, results by
   stated reason, exit-plan verdicts, quick flips), all four patterns, and
   a **Habit Score** out of 100 over the last 20 opens, built from published
-  per-flag deductions and printed with its full deduction list, plus the
+  per-flag severity bands and printed with its full deduction list, plus the
   good-habit credits that earn points back (capped +5 per habit, +25 in
   total), printed as a "What's working" list, plus the
   You vs You delta against the previous opens — with a one-click copyable

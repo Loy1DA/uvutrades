@@ -153,7 +153,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
       { t: 5, px: { pa: 80 }, op: 'close', id: 'pa', pct: 100 },          // losing close (−200)
       { t: 10, px: { pa: 80 }, op: 'open', id: 'pa', size: 1500 },        // revenge + sizing up after a loss
       { t: 15, px: { pa: 100 }, op: 'close', id: 'pa', pct: 100 },        // winning close (+375)
-      { t: 17, px: { pb: 50 }, op: 'open', id: 'pb', size: 1600 },        // sizing up after a win
+      { t: 17, px: { pb: 50 }, op: 'open', id: 'pb', size: 1800 },        // sizing up after a win (1.2x the winning close — the Phase 1 bands price sizing from a 1.1x floor)
       { t: 19, px: { pa: 100 }, op: 'open', id: 'pa', size: 500 },        // rapid re-entry
       { t: 21, px: { pa: 90 }, op: 'open', id: 'pa', size: 300 },         // averaging down
       { t: 23, px: { pa: 90 }, op: 'close', id: 'pa', pct: 50 },          // partial
@@ -200,7 +200,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
   {
     const g = analyse(normalise(GOLDEN.data).swaps);
     const r = g.report;
-    check('report (golden): 11 opens, 4 closes, 2 W / 2 L, 1 flag (Sizing up after a win), 10 clean', r.trades === 11 && r.closed === 4 && r.wins === 2 && r.losses === 2 && r.flagsTotal === 1 && r.flagsByType[0].type === 'Sizing up after a win' && r.cleanTrades === 10);
+    check('report (golden): 11 opens, 4 closes, 2 W / 2 L, no flags, 11 clean — re-baselined for Phase 1: the wallet\'s one pre-bands flag was a Sizing up after a win at 1.008x the winning close, under the bands\' 1.1x floor, so it no longer fires', r.trades === 11 && r.closed === 4 && r.wins === 2 && r.losses === 2 && r.flagsTotal === 0 && r.flagsByType.length === 0 && r.cleanTrades === 11);
     check('report: labelled "wallet"; realized labelled "before fees"; not-run stats listed with reasons', r.label === 'wallet' && r.realized.label === 'before fees' && r.notRun.length === 3);
     check('credits: the golden wallet earns recognition — Steady sizing ×2 with raw-number receipts, no points, no score',
       Array.isArray(r.credits) && r.credits.length === 1 && r.credits[0].type === 'Steady sizing' && r.credits[0].count === 2 &&
@@ -477,7 +477,9 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     need('entries oldest first', a.entries.every((e, i) => i === 0 || a.entries[i - 1].ts <= e.ts));
     need('openLots', a.openLots.every((l) => typeof l.mint === 'string' && typeof l.swapId === 'string' && isInt(l.ts) && typeof l.qty === 'string' && Object.keys(l).length === 4));
     const r = a.report;
-    need('report keys', Object.keys(r).sort().join() === 'bestStreak,cleanStreak,cleanTrades,closed,credits,exitStyle,flagsByType,flagsTotal,flats,flipFlops,label,losses,notRun,patterns,payoffRatio,realized,trades,winRate,wins');
+    need('report keys', Object.keys(r).sort().join() === 'bestStreak,careerPatterns,cleanStreak,cleanTrades,closed,credits,exitStyle,flagsByType,flagsTotal,flats,flipFlops,label,losses,notRun,patterns,payoffRatio,realized,trades,winRate,wins');
+    need('careerPatterns shape (Phase 1: patterns over the pre-20-swap scope, half band price, reported never scored)',
+      Array.isArray(r.careerPatterns) && r.careerPatterns.every((c) => Object.keys(c).sort().join() === 'points,sentence,type' && isInt(c.points) && c.points >= 0 && typeof c.sentence === 'string'));
     need('credits: recognition only — type/count/receipts, count = receipts.length, real swapIds, no points anywhere',
       Array.isArray(r.credits) && r.credits.every((c) => Object.keys(c).sort().join() === 'count,receipts,type' && c.count > 0 && c.count === c.receipts.length
         && c.receipts.every((x) => typeof x.swapId === 'string' && isInt(x.ts) && ['buy', 'sell'].includes(x.side) && a.entries.some((e) => e.swapId === x.swapId))
@@ -532,7 +534,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
       && ready.meta.swapCount === 15 && ready.meta.counts.buys === 11 && ready.meta.counts.sells === 4 && ready.meta.counts.collapsedTx >= 1 && ready.meta.counts.hopRows >= 2 && !('collapsedTx' in ready.meta.skipped));
     check('contract: numbers are raw — realized.usd and costColumn dollars are decimal strings, entry sizes are numbers, no preformatted "$" strings anywhere', typeof ready.analysis.report.realized.usd === 'string' && /^-?\d+(\.\d+)?$/.test(ready.analysis.report.realized.usd) && typeof ready.analysis.entries[0].sizeUsd === 'number' && !/"\$|\$\d/.test(JSON.stringify(ready.analysis, (k, v) => (k === 'flags' || k === 'flag' || k === 'patterns' ? undefined : v))));
     check('contract: tilt sentence carries the literal {time} and tiltCloseTs (no server-locale clock text), other patterns unchanged', /\(\{time\}\)/.test(ready.analysis.report.patterns.tilt) && ready.analysis.report.patterns.tiltCloseTs > 0 && !/\d{1,2}\/\d{1,2}\/\d{4}|GMT|UTC/.test(ready.analysis.report.patterns.tilt));
-    check('contract READY: flagsByType[0] has its receipt (Sizing up after a win) tied to a real swapId', ready.analysis.report.flagsByType.length === 1 && ready.analysis.report.flagsByType[0].receipts[0].flag.length > 0);
+    check('contract READY: flagsByType is empty for the golden wallet under the Phase 1 bands (its pre-bands sizing flag was a 1.008x trade, under the 1.1x floor) — no receipts to tie', ready.analysis.report.flagsByType.length === 0 && ready.analysis.report.flagsTotal === 0);
     check('contract: cap boundary — a READY result never reports capBoundaryTx (invariant 7)', ready.meta.skipped.capBoundaryTx === 0);
 
     // READY / WALLET_EMPTY
@@ -832,7 +834,14 @@ function buildPaper() {
   };
   const get = (id) => { if (!els.has(id)) els.set(id, mk(id)); return els.get(id); };
   let prices = {};
-  const coinOf = (id) => ({ id, symbol: id, name: id, current_price: prices[id], price_change_percentage_24h: 0, total_volume: 1e6, market_cap: 1e7, market_cap_rank: 1, image: '', sparkline_in_7d: { price: [1, 10000] } });
+  // Spark range [1, 200]: the sequence's prices (50–120) sit mid-range,
+  // so the top/bottom flags stay inert on both engines — the fixture's
+  // original intent. (Pre-Phase-1 the range was [1, 10000], inert under
+  // the old percent-of-high/low rules; under range-position pricing a
+  // $120 close in a $1–$10000 range sits in the bottom 2% and the paper
+  // desk — which, unlike the Mirror, runs close flags — fires Sold the
+  // bottom, breaking byte parity on close entries.)
+  const coinOf = (id) => ({ id, symbol: id, name: id, current_price: prices[id], price_change_percentage_24h: 0, total_volume: 1e6, market_cap: 1e7, market_cap_rank: 1, image: '', sparkline_in_7d: { price: [1, 200] } });
   const sandbox = {
     console: { log() {}, warn() {}, error() {}, info() {} }, TextEncoder, URL, Blob, setTimeout, clearTimeout, AbortController,
     setInterval: () => 1, clearInterval() {},

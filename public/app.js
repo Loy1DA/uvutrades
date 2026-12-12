@@ -286,9 +286,10 @@ const REVENGE_WINDOW_MS = 30 * 60 * 1000;  // re-enter same coin <30 min after a
 const FOMO_WINDOW_MS = 10 * 60 * 1000;     // re-opening the same token <10 min after closing it
 const FOMO_SURGE_PCT = 8;                  // chasing green: 24h move beating Bitcoin's by >8 points (raw >8% when BTC data is absent)
 const OVERSIZED_LINE = 0.20;               // one open over 20% of account equity = oversized position
-const ESCALATION_WINDOW_MS = 30 * 60 * 1000; // sizing up <30 min after a closing trade
-const TOP_ZONE = 0.98;    // buying at >= 98% of the 7-day high = buying the top
-const BOTTOM_ZONE = 1.02; // exiting at <= 102% of the 7-day low = selling the bottom
+const ESCALATION_WINDOW_MS = 30 * 60 * 1000; // sizing up after a WIN stays a <30 min rule
+const TOP_RANGE_POS = 0.90;    // buying at >= 90% of the way up the 7-day range = buying the top (priced by depth: see FLAG_TYPES)
+const BOTTOM_RANGE_POS = 0.10; // exiting in the bottom 10% of the 7-day range = selling the bottom (priced by depth)
+const SIZE_UP_MIN_RATIO = 1.1; // sizing up after a loss fires clock-free at >= 1.1x the losing close's size
 
 // The coin's usable 7-day sparkline prices (CoinGecko's sparkline_in_7d),
 // or [] when the data is absent or degenerate. Shared by the top/bottom
@@ -315,33 +316,73 @@ function accountEquity() {
 
 // Every flag carries its evidence — the measured numbers that fired it —
 // so the user can check the math instead of taking the app's word for it.
+// Since the Phase 1 severity bands (2026-12-12), the evidence printed in
+// a flag's text is also what PRICES it: pointsOfFlag reads the measured
+// value back out of the text, so the words and the deduction can never
+// disagree (the same trick the oversized rule always used).
 function computeOpenFlags(coin, now, sizeUsd) {
   const flags = [];
   const minsAgo = (ts) => Math.max(0, Math.round((now - ts) / 60000));
+  const agoText = (ts) => (now - ts < 3600000 ? `${minsAgo(ts)} min ago` : `${fmtHold(now - ts)} ago`);
+  const ratioText = (r) => `${Math.round(r * 100) / 100}×`;
   const lastClose = state.lastCloseByCoin[coin.id];
   if (lastClose && lastClose.pnl < 0 && now - lastClose.ts < REVENGE_WINDOW_MS) {
     flags.push(`⚑ Possible revenge trade — you closed this token at a loss (${fmtUsd(lastClose.pnl)}) ${minsAgo(lastClose.ts)} min ago. Same token, fresh wound: is this the plan, or the feeling?`);
   }
   const lc = state.lastClose;
-  if (sizeUsd > 0 && lc && lc.pnl < 0 && now - lc.ts < ESCALATION_WINDOW_MS && sizeUsd > lc.sizeUsd) {
-    const [shownSize, shownClosed] = fmtUsdPair(sizeUsd, lc.sizeUsd);
-    flags.push(`⚑ Sizing up after a loss — this ${shownSize} trade is bigger than the ${shownClosed} entry cost of the part you closed in the red ${minsAgo(lc.ts)} min ago. Doubling down, or a new plan?`);
+  // Sizing up after a loss is CLOCK-FREE (Phase 1): the behavior is the
+  // same at minute 31 as at minute 3, and a slow ladder is still a
+  // ladder. Two references — the most recent close on THIS token (the
+  // sharper read, and the one that wins when both apply) and the most
+  // recent close overall. Either way it takes a real size-up, at least
+  // SIZE_UP_MIN_RATIO times the losing close's entry cost, to fire.
+  if (sizeUsd > 0) {
+    const refs = [];
+    if (lastClose && lastClose.pnl < 0 && lastClose.sizeUsd > 0) refs.push({ ref: lastClose, sameToken: true });
+    if (lc && lc.pnl < 0 && lc.sizeUsd > 0 && (!lastClose || lc.ts !== lastClose.ts)) refs.push({ ref: lc, sameToken: false });
+    let best = null;
+    for (const cand of refs) {
+      const ratio = sizeUsd / cand.ref.sizeUsd;
+      if (ratio < SIZE_UP_MIN_RATIO) continue;
+      if (!best || (cand.sameToken && !best.sameToken) || (cand.sameToken === best.sameToken && ratio > best.ratio)) {
+        best = { ref: cand.ref, sameToken: cand.sameToken, ratio };
+      }
+    }
+    if (best) {
+      const [shownSize, shownClosed] = fmtUsdPair(sizeUsd, best.ref.sizeUsd);
+      flags.push(`⚑ Sizing up after a loss — this ${shownSize} trade is ${ratioText(best.ratio)} the ${shownClosed} entry cost of the part you closed in the red${best.sameToken ? ' on this token' : ''} ${agoText(best.ref.ts)}. Doubling down, or a new plan?`);
+    }
   }
-  if (sizeUsd > 0 && lc && lc.pnl > 0 && now - lc.ts < ESCALATION_WINDOW_MS && sizeUsd > lc.sizeUsd) {
+  if (sizeUsd > 0 && lc && lc.pnl > 0 && now - lc.ts < ESCALATION_WINDOW_MS && sizeUsd >= SIZE_UP_MIN_RATIO * lc.sizeUsd) {
     const [shownSize, shownClosed] = fmtUsdPair(sizeUsd, lc.sizeUsd);
-    flags.push(`⚑ Sizing up after a win — this ${shownSize} trade is bigger than the ${shownClosed} entry cost of the part you closed in profit ${minsAgo(lc.ts)} min ago. House money is still your money.`);
+    flags.push(`⚑ Sizing up after a win — this ${shownSize} trade is ${ratioText(sizeUsd / lc.sizeUsd)} the ${shownClosed} entry cost of the part you closed in profit ${minsAgo(lc.ts)} min ago. House money is still your money.`);
   }
   const spark = sparkPrices(coin);
-  if (spark.length && coin.current_price >= TOP_ZONE * Math.max(...spark)) {
+  if (spark.length) {
     const high = Math.max(...spark);
-    flags.push(`⚑ Bought the top — this token is at ${(coin.current_price / high * 100).toFixed(1)}% of its 7-day high (${fmtPrice(high)}). The move already happened without you; what makes it continue?`);
+    const low = Math.min(...spark);
+    // Range position: where the price sits between the 7-day low and
+    // high. 100% is the exact top tick; the bands price the depth.
+    const rangePos = high > low ? ((coin.current_price - low) / (high - low)) * 100 : 0;
+    if (rangePos >= TOP_RANGE_POS * 100) {
+      flags.push(`⚑ Bought the top — this token is at ${rangePos.toFixed(1)}% of its 7-day range, hard against its high (${fmtPrice(high)}). The move already happened without you; what makes it continue?`);
+    }
   }
   const underwater = state.positions.find((p) => p.coinId === coin.id && p.entryPrice > 0 && coin.current_price < p.entryPrice * (1 - 1e-12));
   if (underwater) {
     const pctUnder = ((underwater.entryPrice - coin.current_price) / underwater.entryPrice) * 100;
     let underDp = 1;
     while (pctUnder > 0 && Number(pctUnder.toFixed(underDp)) === 0 && underDp < 20) underDp++;
-    flags.push(`⚑ Averaging down — you're adding to a position that's ${pctUnder.toFixed(underDp)}% underwater. New information, or refusing to be wrong?`);
+    // Which add is this, into the position held since the last full
+    // close of this token? The count prices the flag (1st add −3, 2nd
+    // −4, 3rd and beyond −6 each): the first add can be a plan; the
+    // third is a argument with the market. Counted from the log's own
+    // averaging flags, so the desk and the Mirror count identically.
+    const sinceTs = state.lastFullCloseByCoin[coin.id] ? state.lastFullCloseByCoin[coin.id].ts : 0;
+    const priorAdds = state.log.filter((e) => e.type === 'open' && e.ts > sinceTs &&
+      (e.symbol === coin.symbol || e.name === coin.name || e.name === coin.id) &&
+      (e.flags || []).some((f) => f.includes('Averaging down'))).length;
+    flags.push(`⚑ Averaging down — add #${priorAdds + 1} to a position that's ${pctUnder.toFixed(underDp)}% underwater. New information, or refusing to be wrong?`);
   }
   if (trendingCoinIds.has(coin.id)) {
     const rank = trendingRank.get(coin.id);
@@ -399,7 +440,16 @@ function computeCloseFlags(position, exitPrice) {
   const coin = markets.find((m) => m.id === position.coinId);
   const spark = sparkPrices(coin);
   const low = position.weekLow != null ? position.weekLow : (spark.length ? Math.min(...spark) : null);
-  if (low != null && exitPrice <= BOTTOM_ZONE * low) {
+  const high = position.weekHigh != null ? position.weekHigh : (spark.length ? Math.max(...spark) : null);
+  if (low != null && high != null && high > low) {
+    // Range position again, from the bottom: 0% is the exact low tick.
+    // The nearer the exit sits to it, the more the flag costs.
+    const rangePos = ((exitPrice - low) / (high - low)) * 100;
+    if (rangePos <= BOTTOM_RANGE_POS * 100) {
+      flags.push(`⚑ Sold the bottom — you exited at ${fmtPrice(exitPrice)}, at ${rangePos.toFixed(1)}% of this token's 7-day range, hard against its low (${fmtPrice(low)}). Panic, or a plan?`);
+    }
+  } else if (low != null && low > 0 && exitPrice <= 1.02 * low) {
+    // Legacy positions with no recorded high: the pre-bands rule.
     flags.push(`⚑ Sold the bottom — you exited at ${fmtPrice(exitPrice)}, within 2% of this token's 7-day low (${fmtPrice(low)}). Panic, or a plan?`);
   }
   return flags;
@@ -1006,18 +1056,26 @@ function fmtHold(ms) {
 // fair sample of both before it says anything. Returns the sentence, or
 // null when the pattern does not apply. Shared by the log section and the
 // Habit Report.
-function dispositionSentence(entries = state.log) {
+function dispositionPattern(entries = state.log) {
   const closes = entries.filter((e) => e.type === 'close' && typeof e.holdMs === 'number');
   const wins = closes.filter((e) => e.pnl > 0);
   const losses = closes.filter((e) => e.pnl < 0);
   if (wins.length >= 2 && losses.length >= 2) {
     const avgWin = wins.reduce((s, e) => s + e.holdMs, 0) / wins.length;
     const avgLoss = losses.reduce((s, e) => s + e.holdMs, 0) / losses.length;
-    if (avgWin < avgLoss / 2) {
-      return `Pattern noticed: you cut winners much faster than you let losers run — average win held ${fmtHold(avgWin)}, average loss held ${fmtHold(avgLoss)}. That's the disposition effect.`;
+    if (avgWin > 0 && avgWin < avgLoss / 2) {
+      // R — how many times longer losers are held than winners — is
+      // the measured value that prices the pattern (see patternPoints).
+      return { avgWin, avgLoss, ratio: avgLoss / avgWin };
     }
   }
   return null;
+}
+
+function dispositionSentence(entries = state.log) {
+  const d = dispositionPattern(entries);
+  if (!d) return null;
+  return `Pattern noticed: you cut winners much faster than you let losers run — average win held ${fmtHold(d.avgWin)}, average loss held ${fmtHold(d.avgLoss)}. That's the disposition effect.`;
 }
 
 // Behavior pattern (aggregate): the tilt window — a burst of new trades
@@ -1067,12 +1125,24 @@ function martingalePattern(entries = state.log) {
     }
   }
   if (run.length) runs.push(run);
+  // The pattern is the LONGEST strictly rising ladder anywhere in the
+  // entries — the whole window's ladder, not a time-clustered subset
+  // (Phase 1): a ladder climbed over days is the same ladder. Its step
+  // count and its total escalation (last size ÷ first size) price it.
+  let best = null;
   for (const r of runs) {
-    for (let i = 0; i + 2 < r.length; i++) {
-      if (r[i] < r[i + 1] && r[i + 1] < r[i + 2]) return { sizes: [r[i], r[i + 1], r[i + 2]] };
+    let start = 0;
+    for (let i = 1; i <= r.length; i++) {
+      if (i === r.length || r[i] <= r[i - 1]) {
+        const seg = r.slice(start, i);
+        if (seg.length >= 3 && (!best || seg.length > best.sizes.length)) {
+          best = { sizes: seg, steps: seg.length, escalation: seg[seg.length - 1] / seg[0] };
+        }
+        start = i;
+      }
     }
   }
-  return null;
+  return best;
 }
 
 function martingaleSentence(entries = state.log) {
@@ -1154,19 +1224,95 @@ function renderLog() {
 // Score deduction each instance costs. The report breakdown, the score,
 // and the deduction list all read from this table — a flag is categorized
 // the same way everywhere it appears.
+//
+// SEVERITY BANDS (Phase 1, 2026-12-12): a flag no longer costs a flat
+// table price. Each flag's text prints the measured value that fired it,
+// and pointsOf reads that value back and prices the instance inside a
+// published band — the old flat price sits mid-band. A near-miss costs
+// less than a full-send, and the text and the deduction can never
+// disagree. `deduction` on each row is the band's mid reference, kept
+// for flags written before the bands existed (their texts carry no
+// measured value to read) and for deductionOf's callers.
 const FLAG_TYPES = [
-  { label: 'Revenge trades', deduction: 6, test: (f) => /revenge/i.test(f) },
+  // Minutes after the losing close: 15–30 → 3 · 5–15 → 5 · under 5 → 6.
+  { label: 'Revenge trades', deduction: 6, test: (f) => /revenge/i.test(f),
+    pointsOf: (f) => {
+      const m = f.match(/(\d+) min ago/);
+      if (!m) return 6;
+      const mins = Number(m[1]);
+      return mins < 5 ? 6 : mins < 15 ? 5 : 3;
+    } },
   { label: 'Rapid re-entries', deduction: 3, test: (f) => f.includes('Rapid re-entry') },
-  { label: 'Chasing green', deduction: 4, test: (f) => f.includes('Chasing green') },
-  { label: 'Sizing up after a loss', deduction: 5, test: (f) => f.includes('Sizing up after a loss') },
-  { label: 'Sizing up after a win', deduction: 4, test: (f) => f.includes('Sizing up after a win') },
-  { label: 'Bought the top', deduction: 4, test: (f) => f.includes('Bought the top') },
-  { label: 'Averaging down', deduction: 4, test: (f) => f.includes('Averaging down') },
-  { label: 'Sold the bottom', deduction: 4, test: (f) => f.includes('Sold the bottom') },
-  { label: 'Herd checks', deduction: 3, test: (f) => f.includes('Herd check') },
-  // The one scaled rule: points grow with the share of the account at
-  // risk, recomputed from the percentage printed in the flag itself so
-  // the text and the deduction can never disagree.
+  // The 24h move OVER Bitcoin, in points: 8–15 → 3 · 15–25 → 4 · over 25 → 6.
+  // (With no Bitcoin reading the flag prints the raw move; that is priced.)
+  { label: 'Chasing green', deduction: 4, test: (f) => f.includes('Chasing green'),
+    pointsOf: (f) => {
+      let excess = null;
+      const rel = f.match(/up ([+-]?[\d.]+)% in 24h while Bitcoin is at ([+-]?[\d.]+)%/);
+      if (rel) excess = Number(rel[1]) - Number(rel[2]);
+      else {
+        const raw = f.match(/already up \+?([\d.]+)% in 24h/);
+        if (raw) excess = Number(raw[1]);
+      }
+      if (excess == null) return 4;
+      return excess <= 15 ? 3 : excess <= 25 ? 4 : 6;
+    } },
+  // Ratio to the losing close's size: 1.1–1.5× → 3 · 1.5–2.5× → 5 · over 2.5× → 7.
+  { label: 'Sizing up after a loss', deduction: 5, test: (f) => f.includes('Sizing up after a loss'),
+    pointsOf: (f) => {
+      const m = f.match(/is ([\d.]+)× the/);
+      if (!m) return 5;
+      const r = Number(m[1]);
+      return r < 1.5 ? 3 : r <= 2.5 ? 5 : 7;
+    } },
+  // Ratio to the winning close's size: 1.1–1.5× → 3 · 1.5–2.5× → 4 · over 2.5× → 6.
+  { label: 'Sizing up after a win', deduction: 4, test: (f) => f.includes('Sizing up after a win'),
+    pointsOf: (f) => {
+      const m = f.match(/is ([\d.]+)× the/);
+      if (!m) return 4;
+      const r = Number(m[1]);
+      return r < 1.5 ? 3 : r <= 2.5 ? 4 : 6;
+    } },
+  // Range position at the buy: 90–95% → 2 · 95–99% → 4 · 99%+ → 6.
+  // (Flags written before the bands measured percent-of-high instead;
+  // the same regex reads them, and the bands price them as printed.)
+  { label: 'Bought the top', deduction: 4, test: (f) => f.includes('Bought the top'),
+    pointsOf: (f) => {
+      const m = f.match(/at ([\d.]+)% of its 7-day range/) || f.match(/at ([\d.]+)% of its 7-day high/);
+      if (!m) return 4;
+      const p = Number(m[1]);
+      return p < 95 ? 2 : p < 99 ? 4 : 6;
+    } },
+  // Which add into the losing position: 1st → 3 · 2nd → 4 · 3rd and beyond → 6.
+  { label: 'Averaging down', deduction: 4, test: (f) => f.includes('Averaging down'),
+    pointsOf: (f) => {
+      const m = f.match(/add #(\d+)/);
+      if (!m) return 4;
+      const n = Number(m[1]);
+      return n <= 1 ? 3 : n === 2 ? 4 : 6;
+    } },
+  // Range position at the exit: 5–10% → 2 · 1–5% → 4 · within 1% → 6.
+  // (The legacy "within 2% of the low" text, from positions with no
+  // recorded high, prices mid-band.)
+  { label: 'Sold the bottom', deduction: 4, test: (f) => f.includes('Sold the bottom'),
+    pointsOf: (f) => {
+      const m = f.match(/at ([\d.]+)% of this token's 7-day range/);
+      if (!m) return 4;
+      const p = Number(m[1]);
+      return p <= 1 ? 6 : p <= 5 ? 4 : 2;
+    } },
+  // Where the bought token sat on the most-searched list: 11–15 → 2 ·
+  // 6–10 → 3 · top 5 → 4. (Trending with no rank printed prices mid-band.)
+  { label: 'Herd checks', deduction: 3, test: (f) => f.includes('Herd check'),
+    pointsOf: (f) => {
+      const m = f.match(/#(\d+) on today's most-searched list/);
+      if (!m) return 3;
+      const rank = Number(m[1]);
+      return rank <= 5 ? 4 : rank <= 10 ? 3 : 2;
+    } },
+  // The scaled rule that predates the bands: points grow with the share
+  // of the account at risk, recomputed from the percentage printed in
+  // the flag itself so the text and the deduction can never disagree.
   { label: 'Oversized positions', deduction: 2, test: (f) => f.includes('Oversized position'),
     pointsOf: (f) => {
       const m = f.match(/(\d+)% of your whole account/);
@@ -1175,12 +1321,41 @@ const FLAG_TYPES = [
     } },
 ];
 const OTHER_FLAG_DEDUCTION = 2;
+// Pattern prices. Tilt and Pace are flat (the tilt window is the episode
+// marker; the pace break is a burst count). Disposition and Martingale
+// are priced by patternPoints from their measured values — the numbers
+// on these two rows are mid-band references only.
 const PATTERN_DEDUCTIONS = [
   { label: 'Disposition effect', deduction: 8 },
   { label: 'Tilt window', deduction: 6 },
   { label: 'Martingale escalation', deduction: 6 },
   { label: 'Pace break', deduction: 4 },
 ];
+
+// The price of a pattern over a slice of entries, from the pattern's
+// own measured values. 0 when the pattern does not fire on the slice.
+//   Disposition — R, losers held ÷ winners held: 2–3 → 4 · 3–5 → 8 ·
+//     5–8 → 12 · over 8 → 16.
+//   Martingale — ladder steps: 3 → 6 · 4–5 → 9 · 6+, or a total
+//     escalation of 8× or more, → 12.
+//   Tilt window — flat 6. Pace break — flat 4.
+function patternPoints(label, entries) {
+  if (label === 'Disposition effect') {
+    const d = dispositionPattern(entries);
+    if (!d) return 0;
+    return d.ratio <= 3 ? 4 : d.ratio <= 5 ? 8 : d.ratio <= 8 ? 12 : 16;
+  }
+  if (label === 'Martingale escalation') {
+    const m = martingalePattern(entries);
+    if (!m) return 0;
+    if (m.escalation >= 8 || m.steps >= 6) return 12;
+    if (m.steps >= 4) return 9;
+    return 6;
+  }
+  if (label === 'Tilt window') return tiltPattern(entries) ? 6 : 0;
+  if (label === 'Pace break') return pacePattern(entries) ? 4 : 0;
+  return 0;
+}
 const SCORE_MIN_TRADES = 3; // the score stays silent until there is a sample
 const SCORE_WINDOW_OPENS = 20; // the score grades the LAST 20 opens — older trades age out
 
@@ -1214,6 +1389,36 @@ const STEADY_BAND = 0.25; // within ±25% of your typical size counts as steady
 const STEADY_MIN_PRIORS = 3; // a "typical size" needs a few trades behind it
 const WALK_AWAY_MIN_STREAK = 2; // consecutive losing closes before a pause counts
 const WALK_AWAY_GAP_MS = 4 * 60 * 60 * 1000; // 4 hours — eight times the 30-minute revenge window
+const EPISODE_QUIET_MS = 4 * 60 * 60 * 1000; // an episode ends after 4 hours with no opens
+
+// Tilt episodes (Phase 1): the spans where the trader was demonstrably
+// on tilt. An episode STARTS at an open that draws a Revenge or Rapid
+// re-entry flag, or at the second consecutive Sizing-up-after-a-loss
+// open; it ENDS after 4 hours with no opens (or at the end of the
+// entries). While an episode runs, NO credit of any type accrues from
+// behavior inside it — good habits earn their points back in calm
+// water, not mid-episode, where a "steady" trade is usually just the
+// next rung of the ladder. Returns [{start, end}] over the entries.
+function episodeSpans(entries) {
+  const spans = [];
+  let active = null;
+  let sizingStreak = 0;
+  for (const e of entries) {
+    if (e.type !== 'open') continue;
+    if (active && e.ts - active.lastOpenTs > EPISODE_QUIET_MS) {
+      spans.push({ start: active.start, end: active.lastOpenTs + EPISODE_QUIET_MS });
+      active = null;
+    }
+    const flags = e.flags || [];
+    const sizing = flags.some((f) => f.includes('Sizing up after a loss'));
+    sizingStreak = sizing ? sizingStreak + 1 : 0;
+    const trigger = flags.some((f) => /revenge/i.test(f) || f.includes('Rapid re-entry')) || sizingStreak >= 2;
+    if (!active && trigger) active = { start: e.ts, lastOpenTs: e.ts };
+    else if (active) active.lastOpenTs = e.ts;
+  }
+  if (active) spans.push({ start: active.start, end: active.lastOpenTs + EPISODE_QUIET_MS });
+  return spans;
+}
 
 // A close's P&L as a fraction of what the sold part cost: proceeds are
 // cost + P&L, so the fraction is pnl / (sizeUsd - pnl). Null when the
@@ -1240,6 +1445,7 @@ function creditsFor(entries) {
   let lastClosePnl = null;
   let lossStreak = 0;
   let streakEndTs = null;
+  let streakCloses = []; // the losing closes of the current streak {symbol, sizeUsd}
   for (const e of entries) {
     if (e.type === 'close') {
       const frac = closePnlFrac(e);
@@ -1269,21 +1475,28 @@ function creditsFor(entries) {
           evidence: `${e.symbol.toUpperCase()} exit at +${pct1(frac)} against a ${pct1(e.exitTarget)} target (${fmtUsd(e.pnl)})`,
           data: planData });
       }
-      if (e.pnl < 0) { lossStreak++; streakEndTs = e.ts; }
-      else if (e.pnl > 0) { lossStreak = 0; streakEndTs = null; }
+      if (e.pnl < 0) { lossStreak++; streakEndTs = e.ts; streakCloses.push({ symbol: e.symbol, sizeUsd: e.sizeUsd }); }
+      else if (e.pnl > 0) { lossStreak = 0; streakEndTs = null; streakCloses = []; }
       lastClosePnl = e.pnl;
       continue;
     }
     if (e.type !== 'open') continue;
     // Walked away: after a losing streak, the next trade came only
     // after a real pause — hours, not the revenge flag's minutes.
+    // One exception (Phase 1): a LARGER re-entry into the same token
+    // the streak lost on is not walking away, it is a reload — the
+    // pause was just the ladder resting, and it earns nothing.
     if (lossStreak >= WALK_AWAY_MIN_STREAK && streakEndTs != null && e.ts - streakEndTs >= WALK_AWAY_GAP_MS) {
       const gap = e.ts - streakEndTs;
-      out.push({ type: 'Walked away', ts: e.ts, entry: e,
-        evidence: `after ${lossStreak} losses in a row, you stayed out ${fmtHold(gap)} before trading again`,
-        data: { gapMinutes: Math.round(gap / 60000), lossStreak } });
+      const reload = streakCloses.some((c) => c.symbol === e.symbol && e.sizeUsd > (c.sizeUsd || 0));
+      if (!reload) {
+        out.push({ type: 'Walked away', ts: e.ts, entry: e,
+          evidence: `after ${lossStreak} losses in a row, you stayed out ${fmtHold(gap)} before trading again`,
+          data: { gapMinutes: Math.round(gap / 60000), lossStreak } });
+      }
       lossStreak = 0;
       streakEndTs = null;
+      streakCloses = [];
     }
     // Steady sizing: in line with your own typical trade. Never
     // alongside a sizing-up flag — that is the same moment read the
@@ -1300,7 +1513,13 @@ function creditsFor(entries) {
     }
     priorSizes.push(e.sizeUsd);
   }
-  return out;
+  // Episode rule: no credit accrues from behavior inside a tilt
+  // episode (see episodeSpans). Applied as a filter over the finished
+  // instances so the detectors above stay exactly as they were — an
+  // episode changes what the behavior EARNS, not what it was.
+  const spans = episodeSpans(entries);
+  if (!spans.length) return out;
+  return out.filter((c) => !spans.some((s) => c.ts >= s.start && c.ts < s.end));
 }
 
 // Instances → the report's per-type credit lines: the count, the
@@ -1338,12 +1557,20 @@ function sliceEntries(opensSlice, endTs) {
 }
 
 // Habit Score over one slice of history: 100 minus published deductions
-// — every flag instance at its weight (the oversized rule at its scaled
-// weight), each pattern at most once — plus the points the slice's good
+// — every flag instance at its severity-band price, each pattern at
+// most once at its band price — plus the points the slice's good
 // habits earn back (capped per habit and in total), floored at 0 and
 // capped at 100. A bad grade can be repaired by trading well; it just
 // has to be earned. Null below the minimum sample.
-function scoreFor(entries, openCount) {
+//
+// The optional third argument is the CAREER layer (Phase 1): entries
+// from BEFORE this slice (the opens that aged out of the window). The
+// four patterns run over them too, at HALF their band price, rounded
+// down, as their own deduction lines — current form can be redeemed
+// by trading well, but a pattern the trader has carried for months
+// does not vanish the day it leaves the window. In-window entries are
+// never part of the career slice, so nothing is charged twice.
+function scoreFor(entries, openCount, careerEntries) {
   if (openCount < SCORE_MIN_TRADES) return null;
   const byType = new Map();
   for (const e of entries) {
@@ -1365,13 +1592,24 @@ function scoreFor(entries, openCount) {
   ];
   for (const [label, sentence] of patternChecks) {
     if (sentence) {
-      deductions.push({ type: label, count: 1, points: PATTERN_DEDUCTIONS.find((p) => p.label === label).deduction });
+      deductions.push({ type: label, count: 1, points: patternPoints(label, entries) });
     }
   }
-  const deductionPoints = deductions.reduce((s, d) => s + d.points, 0);
+  const careerDeductions = [];
+  if (careerEntries && careerEntries.length) {
+    for (const [label] of patternChecks) {
+      const pts = patternPoints(label, careerEntries);
+      if (pts) {
+        const half = Math.floor(pts / 2);
+        if (half) careerDeductions.push({ type: label, count: 1, points: half });
+      }
+    }
+  }
+  const careerPoints = careerDeductions.reduce((s, d) => s + d.points, 0);
+  const deductionPoints = deductions.reduce((s, d) => s + d.points, 0) + careerPoints;
   const creditSummary = summarizeCredits(creditsFor(entries));
   const value = Math.max(0, Math.min(100, 100 - deductionPoints + creditSummary.points));
-  return { value, deductions, credits: creditSummary.credits, creditPoints: creditSummary.points, deductionPoints };
+  return { value, deductions, credits: creditSummary.credits, creditPoints: creditSummary.points, deductionPoints, careerDeductions, careerPoints };
 }
 
 // Reason category of an open, shared by the trade-mix line and the
@@ -1490,9 +1728,23 @@ function habitReport() {
 
   // Habit Score: rolling, over the window only — a grade the trader can
   // always win back from where they stand. Deductions and credits both
-  // printed in full.
-  const score = scoreFor(windowEntries, windowOpens.length);
-  if (score) score.windowOpens = windowOpens.length;
+  // printed in full. The career layer rides along: patterns over the
+  // opens that aged OUT of the window, at half price (see scoreFor).
+  const careerOpens = opens.slice(0, Math.max(0, opens.length - SCORE_WINDOW_OPENS));
+  const careerEntries = careerOpens.length ? sliceEntries(careerOpens, windowOpens[0].ts) : null;
+  const score = scoreFor(windowEntries, windowOpens.length, careerEntries);
+  if (score) {
+    score.windowOpens = windowOpens.length;
+    if (careerEntries && score.careerDeductions.length) {
+      const careerSentences = {
+        'Disposition effect': dispositionSentence(careerEntries),
+        'Tilt window': tiltSentence(careerEntries),
+        'Martingale escalation': martingaleSentence(careerEntries),
+        'Pace break': paceSentence(careerEntries),
+      };
+      for (const d of score.careerDeductions) d.sentence = careerSentences[d.type] || null;
+    }
+  }
 
   // You vs You: the most recent opens scored against the opens right
   // before them, same machinery both sides. Needs 6+ opens so each side
@@ -1636,6 +1888,10 @@ function reportToText() {
   if (r.score && r.score.deductions.length) {
     lines.push('Deductions: ' + r.score.deductions.map((d) => `${d.type} ×${d.count} — −${d.points}`).join('; '));
   }
+  if (r.score && r.score.careerDeductions && r.score.careerDeductions.length) {
+    lines.push('Career patterns (before this window, half price): ' +
+      r.score.careerDeductions.map((d) => `${d.type} — −${d.points}`).join('; '));
+  }
   if (r.score) {
     lines.push(r.score.credits.length
       ? 'Credits earned: ' + r.score.credits.map((c) => `${c.type} ×${c.count} — +${c.points}`).join('; ')
@@ -1698,7 +1954,10 @@ function renderReport() {
         : '') +
       (r.score.deductions.length
         ? `<p class="muted small">Deductions: ${r.score.deductions.map((d) => `${esc(d.type)} ×${d.count} — −${d.points}`).join(' · ')}</p>`
-        : '<p class="muted small">Deductions: none — a clean sheet.</p>');
+        : '<p class="muted small">Deductions: none — a clean sheet.</p>') +
+      (r.score.careerDeductions && r.score.careerDeductions.length
+        ? `<p class="muted small">Career patterns (before this window, half price): ${r.score.careerDeductions.map((d) => `${esc(d.type)} — −${d.points}`).join(' · ')}</p>`
+        : '');
   const creditsHtml = r.score == null
     ? ''
     : r.score.credits.length
@@ -2219,7 +2478,7 @@ async function runConfirm() {
     const closeFlags = computeCloseFlags(p, priceNow);
     state.cash += proceeds;
     state.realized += pnl;
-    state.lastCloseByCoin[p.coinId] = { ts: now, pnl };
+    state.lastCloseByCoin[p.coinId] = { ts: now, pnl, sizeUsd: sellQty * p.entryPrice };
     state.lastClose = { ts: now, pnl, sizeUsd: sellQty * p.entryPrice }; // entry size of the part sold, for the sizing-up check
     if (pctSold >= 100) {
       // Only a FULL exit arms rapid re-entry — a partial sell never
@@ -2560,7 +2819,7 @@ function buildSampleHistory() {
     const flags = computeCloseFlags(p, step.price);
     state.cash += proceeds;
     state.realized += pnl;
-    state.lastCloseByCoin[p.coinId] = { ts: at, pnl };
+    state.lastCloseByCoin[p.coinId] = { ts: at, pnl, sizeUsd: sellQty * p.entryPrice };
     state.lastClose = { ts: at, pnl, sizeUsd: sellQty * p.entryPrice };
     if (pctSold >= 100) state.lastFullCloseByCoin[p.coinId] = { ts: at, pnl };
     const exitTarget = p.exitTarget != null && Number.isFinite(p.exitTarget) ? p.exitTarget : null;
@@ -3059,6 +3318,16 @@ function renderMirror(j) {
       text = text.replace('{time}', new Date(patterns.tiltCloseTs).toLocaleString('en-US'));
     }
     mirrorResults.appendChild(mirrorEl('p', 'pattern-line', text));
+  }
+
+  // Career patterns: the same four patterns over the part of the
+  // window older than the most recent 20 swaps — reported at half
+  // their desk price, never scored here.
+  if (Array.isArray(r.careerPatterns) && r.careerPatterns.length) {
+    mirrorResults.appendChild(mirrorEl('p', 'muted small', 'Career patterns — from before your most recent 20 swaps (half price on the desk, reported only here):'));
+    for (const cp of r.careerPatterns) {
+      if (cp.sentence) mirrorResults.appendChild(mirrorEl('p', 'pattern-line', cp.sentence));
+    }
   }
 
   const types = (r.flagsByType || []).filter((f) => f.count > 0);

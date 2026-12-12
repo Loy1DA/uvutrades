@@ -25,8 +25,10 @@
  * RUN: npm run test:calibration   (or: node test/calibration.test.js)
  * Re-run after ANY grading change and diff the table against
  * docs/calibration-baseline-2026-12-12.md. The control checks are
- * hard: if the sample stops grading 71 / −40 / +11 / You vs You
- * 80 → 92, this suite fails before any archetype number is read.
+ * hard: if the sample stops grading the baseline-v2 anchor —
+ * 52 / −59 / +11 / You vs You 72 → 76 — this suite fails before any
+ * archetype number is read. (Baseline v1, pre-Phase-1: 71 / −40 / +11 /
+ * 80 → 92; see the doc's history section.)
  *
  * Zero dependencies, same vm + fake-DOM pattern as test/e2e.test.js.
  */
@@ -247,7 +249,7 @@ function replayDriver(script) {
     const flags = computeCloseFlags(p, step.price);
     state.cash += proceeds;
     state.realized += pnl;
-    state.lastCloseByCoin[p.coinId] = { ts: at, pnl };
+    state.lastCloseByCoin[p.coinId] = { ts: at, pnl, sizeUsd: sellQty * p.entryPrice };
     state.lastClose = { ts: at, pnl, sizeUsd: sellQty * p.entryPrice };
     if (pctSold >= 100) state.lastFullCloseByCoin[p.coinId] = { ts: at, pnl };
     const exitTarget = p.exitTarget != null && Number.isFinite(p.exitTarget) ? p.exitTarget : null;
@@ -315,7 +317,8 @@ const REPORT_SRC = `(() => {
 // the points of every flag instance stamped on an `ep` entry, plus the
 // points of every pattern that fires on the full log but NOT on the
 // log with the episode's entries removed (i.e. patterns the episode
-// alone causes). Pattern prices come from PATTERN_DEDUCTIONS itself.
+// alone causes). Pattern prices come from patternPoints itself, over
+// the full log — the same prices scoreFor charges.
 const EPISODE_SRC = `(() => {
   const epEntries = state.log.filter((e) => e.ep);
   const rest = state.log.filter((e) => !e.ep);
@@ -340,19 +343,20 @@ const EPISODE_SRC = `(() => {
   const full = pat(state.log);
   const stripped = pat(rest);
   const patternLines = [];
-  let patternPoints = 0;
+  let patternPointsTotal = 0;
   for (const p of PATTERN_DEDUCTIONS) {
     if (full[p.label] && !stripped[p.label]) {
-      patternLines.push({ type: p.label, count: 1, points: p.deduction });
-      patternPoints += p.deduction;
+      const pts = patternPoints(p.label, state.log);
+      patternLines.push({ type: p.label, count: 1, points: pts });
+      patternPointsTotal += pts;
     }
   }
   const flagLines = Object.values(byType);
   return {
     epEntries: epEntries.length,
     flagLines, flagPoints,
-    patternLines, patternPoints,
-    total: flagPoints + patternPoints,
+    patternLines, patternPoints: patternPointsTotal,
+    total: flagPoints + patternPointsTotal,
   };
 })()`;
 
@@ -540,12 +544,12 @@ const fmtCredits = (lines) => (lines && lines.length)
   results.control = control;
   check('control: sample seeds 24 opens and the score window holds the last 20',
     control.opens === 24 && control.score && control.score.windowOpens === 20);
-  check('control: sample history grades exactly 71',
-    control.score && control.score.value === 71);
-  check('control: −40 deductions / +11 credits',
-    control.score.deductionPoints === 40 && control.score.creditPoints === 11);
-  check('control: You vs You 80 → 92 (+12)',
-    control.uvu && control.uvu.prior === 80 && control.uvu.recent === 92 && control.uvu.delta === 12);
+  check('control: sample history grades exactly 52 (baseline v2)',
+    control.score && control.score.value === 52);
+  check('control: −59 deductions / +11 credits',
+    control.score.deductionPoints === 59 && control.score.creditPoints === 11);
+  check('control: You vs You 72 → 76 (+4)',
+    control.uvu && control.uvu.prior === 72 && control.uvu.recent === 76 && control.uvu.delta === 4);
 
   // ---- the five archetypes ----
   const archetypes = [
@@ -574,6 +578,15 @@ const fmtCredits = (lines) => (lines && lines.length)
     episode.total === episode.flagPoints + episode.patternPoints && episode.flagPoints > 0);
   check('tilt episode: the Tilt window pattern is among the episode-caused patterns',
     episode.patternLines.some((p) => p.type === 'Tilt window'));
+  // Phase 1 targets, kept as regression guards (baseline v1 → v2):
+  // the disposition flaw and the slow martingale must stay expensive,
+  // and the episode must land at its gross — no mid-episode refund.
+  check('Phase 1: the Disposition Trader drops materially from 97',
+    results.disposition.score.value <= 92);
+  check('Phase 1: the slow Martingale drops materially from 80',
+    results.martingale.score.value <= 65);
+  check('Phase 1: the tilt episode costs its gross — every deduction in the window is episode-caused',
+    episode.total >= 40 && results.tilter.score.deductionPoints === episode.total);
 
   // ---- counterfactual: the same trader, no episode ----
   const tC = runScript(tilterScript(false));
