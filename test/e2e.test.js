@@ -2056,31 +2056,116 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     repS.plannedOpens === 8 && repS.cleanTrades === 18);
   check('sample: the seeded account is what got saved',
     runS("localStorage.getItem('uvutrades.v1')").includes('"sample":true'));
-  // Reloading the sample over itself needs no confirm and rebuilds it.
+  // Loading the sample first saved the desk it started from — here a
+  // fresh account — under its own key, and the exit door is showing.
+  check('sample: loading snapshots the current desk under its own key',
+    JSON.parse(runS("localStorage.getItem('uvutrades.v1.desk-backup')")).cash === 10_000 &&
+    JSON.parse(runS("localStorage.getItem('uvutrades.v1.desk-backup')")).log.length === 0 &&
+    !gS('sample-exit-btn').classList.contains('hidden'));
+  // Reloading the sample over itself rebuilds it — and must NOT
+  // overwrite the saved desk with sample state.
   gS('sample-btn')._handlers.click();
   check('sample: reloading over the sample rebuilds the same history',
     runS('state.log.length') === 41 && runS('habitReport().score.value') === 71);
-  // Reset clears the sample like any other account.
+  check('sample: reloading the sample does not overwrite the saved desk',
+    JSON.parse(runS("localStorage.getItem('uvutrades.v1.desk-backup')")).cash === 10_000 &&
+    JSON.parse(runS("localStorage.getItem('uvutrades.v1.desk-backup')")).log.length === 0);
+  // Reset in sample mode is the exit door, not a wipe: it restores
+  // the saved desk (here the fresh account it started from) and
+  // drops the snapshot.
   gS('reset-btn')._handlers.click();
-  check('sample: reset clears it back to a fresh $10,000 account',
+  check('sample: reset in sample mode restores the saved desk instead of wiping it',
     runS('state.log.length') === 0 && runS('state.sample') !== true && runS('state.cash') === 10_000 &&
-    gS('sample-note').classList.contains('hidden'));
+    runS("localStorage.getItem('uvutrades.v1.desk-backup')") === null &&
+    gS('sample-note').classList.contains('hidden') &&
+    gS('sample-exit-btn').classList.contains('hidden'));
 
-  // The confirm guard: an account with the visitor's OWN trades is
-  // only replaced on an explicit yes.
-  const ownSave = JSON.stringify({
-    cash: 9500, realized: 0, positions: [],
-    log: [{ ts: 1700000000000, type: 'open', symbol: 'SOL', name: 'Solana', sizeUsd: 500, price: 100, reason: '', exitPlan: '', exitTarget: null, exitStop: null, flags: [] }],
-    lastCloseByCoin: {}, lastFullCloseByCoin: {}, lastClose: null, lastTradeAt: 1700000000000,
+  // The sample is a mode, never a replacement. This context's
+  // confirm always says NO — if loading still asked, it would stop
+  // here. Loading over a desk with the visitor's OWN trades just
+  // loads: the desk is saved whole under its own key, a trade made
+  // inside the sample belongs to the sample session, and Back to my
+  // desk restores the desk exactly — log, positions and cash.
+  const deskSave = JSON.stringify({
+    cash: 8200, realized: -300,
+    positions: [{ id: 'p1', coinId: 'solana', symbol: 'SOL', name: 'Solana', qty: 5, entryPrice: 100, openedAt: 1700000000000, reason: '', exitPlan: '', exitTarget: null, exitStop: null, flags: [], lastPrice: 100, lastPriceAt: 1700000000000, lots: [{ ts: 1700000000000, qty: 5, price: 100 }] }],
+    log: [
+      { ts: 1700000000000, type: 'open', symbol: 'SOL', name: 'Solana', sizeUsd: 500, price: 100, reason: '', exitPlan: '', exitTarget: null, exitStop: null, flags: [] },
+      { ts: 1700003600000, type: 'open', symbol: 'BTC', name: 'Bitcoin', sizeUsd: 1000, price: 50000, reason: '', exitPlan: '', exitTarget: null, exitStop: null, flags: [] },
+      { ts: 1700007200000, type: 'close', symbol: 'BTC', name: 'Bitcoin', sizeUsd: 700, price: 35000, reason: '', exitPlan: '', exitTarget: null, exitStop: null, pnl: -300, holdMs: 3600000, flags: [], planVerdict: null, sellPct: 100 },
+    ],
+    lastCloseByCoin: { bitcoin: { ts: 1700007200000, pnl: -300 } },
+    lastFullCloseByCoin: { bitcoin: { ts: 1700007200000, pnl: -300 } },
+    lastClose: { ts: 1700007200000, pnl: -300, sizeUsd: 1000 }, lastTradeAt: 1700007200000,
   });
-  const tNo = buildContext({ 'uvutrades.v1': ownSave }, { confirm: false });
-  tNo.getEl('sample-btn')._handlers.click();
-  check('sample: a declined confirm leaves the visitor\'s own trades untouched',
-    tNo.run('state.log.length') === 1 && tNo.run('state.sample') !== true && tNo.run('state.cash') === 9500);
-  const tYes = buildContext({ 'uvutrades.v1': ownSave });
-  tYes.getEl('sample-btn')._handlers.click();
-  check('sample: an accepted confirm replaces the account with the sample',
-    tYes.run('state.log.length') === 41 && tYes.run('state.sample') === true);
+  const deskShape = (ctx) => ctx.run("JSON.stringify({ cash: state.cash, positions: state.positions, log: state.log })");
+  const backupShape = (ctx) => ctx.run("(() => { const b = JSON.parse(localStorage.getItem('uvutrades.v1.desk-backup')); return JSON.stringify({ cash: b.cash, positions: b.positions, log: b.log }); })()");
+  const tDesk = buildContext({ 'uvutrades.v1': deskSave }, { confirm: false });
+  await tick(); // let the boot market load settle before driving the page
+  const deskBefore = deskShape(tDesk);
+  tDesk.getEl('sample-btn')._handlers.click();
+  check('sample: loading over your own desk needs no confirm and loads the sample',
+    tDesk.run('state.sample') === true && tDesk.run('state.log.length') === 41);
+  check('sample: the snapshot holds the desk exactly as it was',
+    backupShape(tDesk) === deskBefore);
+  // A trade made inside the sample belongs to the sample session.
+  tDesk.setPayload({ stubbed: false, source: 'test', fetchedAt: new Date().toISOString(), markets: [coin('test-token', 'Test Token', 'tst', 50, 1)] });
+  await tDesk.run('loadMarkets()');
+  tDesk.run("openTradeModal('test-token')");
+  tDesk.getEl('f-size').value = '100';
+  await tDesk.getEl('trade-form')._handlers.submit({ preventDefault() {} });
+  check('sample: a trade can be made inside the sample session',
+    tDesk.run('state.log.length') === 42 && tDesk.run("state.log.filter((e) => e.type === 'open').length") === 25);
+  // Reloading the sample rebuilds it (the in-sample trade goes with
+  // the rebuild) and the saved desk is STILL the original.
+  tDesk.getEl('sample-btn')._handlers.click();
+  check('sample: reloading the sample rebuilds it and keeps the original saved desk',
+    tDesk.run('state.log.length') === 41 && backupShape(tDesk) === deskBefore);
+  // Back to my desk: the desk returns exactly, the sample session —
+  // its trade included — is gone, and the snapshot is dropped.
+  tDesk.getEl('sample-exit-btn')._handlers.click();
+  check('sample: exit restores the desk exactly — log, positions and cash',
+    deskShape(tDesk) === deskBefore &&
+    tDesk.run('state.sample') !== true &&
+    tDesk.run("localStorage.getItem('uvutrades.v1.desk-backup')") === null &&
+    !tDesk.run("localStorage.getItem('uvutrades.v1')").includes('"sample":true') &&
+    tDesk.getEl('sample-note').classList.contains('hidden') &&
+    tDesk.getEl('sample-exit-btn').classList.contains('hidden'));
+
+  // The snapshot lives in localStorage, so it survives a reload:
+  // seed a new page with a live sample session's storage and the
+  // session — and its exit — still work exactly.
+  const tLive = buildContext({ 'uvutrades.v1': deskSave });
+  tLive.getEl('sample-btn')._handlers.click();
+  const savedMain = tLive.run("localStorage.getItem('uvutrades.v1')");
+  const savedBackup = tLive.run("localStorage.getItem('uvutrades.v1.desk-backup')");
+  const tReload = buildContext({ 'uvutrades.v1': savedMain, 'uvutrades.v1.desk-backup': savedBackup });
+  check('sample: a reloaded page is still in the sample session, snapshot intact',
+    tReload.run('state.sample') === true &&
+    tReload.run("localStorage.getItem('uvutrades.v1.desk-backup')") === savedBackup &&
+    !tReload.getEl('sample-exit-btn').classList.contains('hidden'));
+  tReload.getEl('sample-exit-btn')._handlers.click();
+  check('sample: exiting after a reload still restores the desk exactly',
+    deskShape(tReload) === deskBefore &&
+    tReload.run("localStorage.getItem('uvutrades.v1.desk-backup')") === null);
+
+  // A snapshot left beside a NON-sample account is stale: boot drops
+  // it and leaves the account itself untouched.
+  const tStale = buildContext({ 'uvutrades.v1': deskSave, 'uvutrades.v1.desk-backup': deskSave });
+  check('sample: a snapshot beside a non-sample account is cleared at boot, account untouched',
+    tStale.run("localStorage.getItem('uvutrades.v1.desk-backup')") === null &&
+    tStale.run('state.cash') === 8200 && tStale.run('state.log.length') === 3);
+
+  // A snapshot that cannot be read is dropped at boot without
+  // touching the sample session; exiting then fails safe to a fresh
+  // account — never a crash, never the sample kept as the desk.
+  const tCorrupt = buildContext({ 'uvutrades.v1': savedMain, 'uvutrades.v1.desk-backup': '{not json' });
+  check('sample: a corrupt snapshot is cleared at boot and the session state is untouched',
+    tCorrupt.run("localStorage.getItem('uvutrades.v1.desk-backup')") === null &&
+    tCorrupt.run('state.sample') === true && tCorrupt.run('state.log.length') === 41);
+  tCorrupt.getEl('sample-exit-btn')._handlers.click();
+  check('sample: exiting with no readable snapshot lands on a fresh account, never the sample',
+    tCorrupt.run('state.sample') !== true && tCorrupt.run('state.cash') === 10_000 && tCorrupt.run('state.log.length') === 0);
 
   // ---- share cards + What's Cooking default state (static page) ----
   const pageHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');

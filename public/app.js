@@ -18,6 +18,10 @@ let walletKey = null;
 const WALLET_SESSION_KEY = 'uvutrades.wallet'; // remembered pubkey (this browser only)
 const shortWallet = (k) => (k && k.length > 10 ? `${k.slice(0, 4)}…${k.slice(-4)}` : k);
 const activeKey = () => (walletKey ? `${LS_KEY}.${walletKey}` : LS_KEY);
+// While the sample history is loaded, the visitor's real desk is kept
+// under its own key — the same per-account convention as activeKey —
+// so leaving the sample can restore it exactly.
+const deskBackupKey = () => `${activeKey()}.desk-backup`;
 
 const defaultState = () => ({
   cash: START_CASH,
@@ -2328,6 +2332,9 @@ for (const [viewId, sort] of [['view-cap', 'cap'], ['view-gainers', 'gainers'], 
   });
 }
 document.getElementById('reset-btn').addEventListener('click', () => {
+  // In sample mode Reset is the exit door, not a wipe: it restores
+  // the desk that was saved when the sample was loaded.
+  if (state.sample === true) { exitSample(); return; }
   if (!confirm('Reset the paper account and clear the decision log?')) return;
   state = defaultState(); save('reset');
   renderAccount(); renderPositions(); renderLog();
@@ -2345,8 +2352,11 @@ document.getElementById('reset-btn').addEventListener('click', () => {
 // the engine's own output, and the prices — plausible for each token —
 // are self-consistent inside the log's math: cash, realized P&L and
 // hold times all foot. The account is marked (state.sample) and the
-// Habit Report card says so; Reset paper account clears it like any
-// other account.
+// Habit Report card says so. The sample is a MODE, never a
+// replacement: loading it first saves the visitor's real desk under
+// deskBackupKey(), and leaving it — the Back to my desk button, or
+// Reset while the sample is up — restores that desk exactly and
+// throws the sample session's own trades away with it.
 const SAMPLE_COINS = {
   bitcoin:      { symbol: 'BTC',  name: 'Bitcoin',       start: 98500,  chg: 1.0, spark: [93000, 104500] },
   solana:       { symbol: 'SOL',  name: 'Solana',        start: 142.50, chg: 1.6, spark: [128, 172] },
@@ -2556,29 +2566,89 @@ function buildSampleHistory() {
 
 // The sample marker, on the Habit Report card where the sample does
 // its work. Called from renderLog, so it tracks every load, trade,
-// sample load and reset.
+// sample load and reset. The Back to my desk button sits with the
+// note and is visible exactly while the sample is active.
 function renderSampleNote() {
   const el = document.getElementById('sample-note');
-  if (!el) return;
+  const exitBtn = document.getElementById('sample-exit-btn');
   const on = state.sample === true;
-  el.textContent = on
-    ? 'Sample history loaded — a scripted week of example trades, graded by the same engine, so you can see a full report before making your own. They are not your trades: Reset paper account (in the desk below) clears them and starts a fresh $10,000 account.'
-    : '';
-  el.classList.toggle('hidden', !on);
+  if (el) {
+    el.textContent = on
+      ? 'Sample history loaded — a scripted week of example trades, graded by the same engine, so you can see a full report before making your own. These are not your trades: your real desk is saved exactly as you left it, and Back to my desk restores it. Anything you trade while the sample is loaded is thrown away when you exit.'
+      : '';
+    el.classList.toggle('hidden', !on);
+  }
+  if (exitBtn) exitBtn.classList.toggle('hidden', !on);
+}
+
+// Save the visitor's desk exactly as it stands, before the sample
+// takes over the account. A flush first: save() writes the in-memory
+// state for a healthy account and leaves a damaged save exactly as
+// saved — either way, the text in storage is the desk as the visitor
+// has it, and that text is what gets kept. Restoring it later brings
+// the desk back byte for byte: trades, positions, cash, log.
+function snapshotDesk() {
+  save();
+  let text = null;
+  try { text = localStorage.getItem(activeKey()); } catch { /* storage unavailable */ }
+  if (text === null) text = JSON.stringify(state);
+  try { localStorage.setItem(deskBackupKey(), text); } catch { /* storage full/blocked — the sample still loads; exit then lands on a fresh account */ }
+}
+
+// Leave the sample: restore the saved desk exactly and drop the
+// snapshot. The sample session's own trades are never written over
+// the desk — they end with the sample.
+function exitSample() {
+  let text = null;
+  try { text = localStorage.getItem(deskBackupKey()); } catch { /* storage unavailable */ }
+  let usable = false;
+  if (text !== null) { try { usable = isPlainObj(JSON.parse(text)); } catch { usable = false; } }
+  try { localStorage.removeItem(deskBackupKey()); } catch { /* storage unavailable */ }
+  if (usable) {
+    try { localStorage.setItem(activeKey(), text); } catch { /* storage blocked — the check below keeps the sample from surviving in memory either */ }
+    state = load();
+    if (state.sample === true) { state = defaultState(); save('reset'); }
+  } else {
+    // No readable snapshot (dropped as corrupt, or storage was
+    // blocked when it was taken): exit onto a fresh account rather
+    // than keep the sample as if it were the visitor's desk.
+    state = defaultState();
+    save('reset');
+  }
+  renderAccount(); renderPositions(); renderLog();
+}
+
+// A desk snapshot only means something while the sample is loaded.
+// When an account loads WITHOUT the sample — or its snapshot cannot
+// be read back — the snapshot is stale and is dropped. The loaded
+// state is never touched. Called after every fresh load() of an
+// account: boot (guest or restored wallet) and wallet switch.
+function reconcileDeskBackup() {
+  let raw = null;
+  try { raw = localStorage.getItem(deskBackupKey()); } catch { return; }
+  if (raw === null) return;
+  let usable = false;
+  if (state.sample === true) {
+    try { usable = isPlainObj(JSON.parse(raw)); } catch { usable = false; }
+  }
+  if (!usable) { try { localStorage.removeItem(deskBackupKey()); } catch { /* storage unavailable */ } }
 }
 
 document.getElementById('sample-btn').addEventListener('click', () => {
-  // Replacing an account the visitor actually traded on takes an
-  // explicit yes; a fresh account (or the sample itself) just loads.
-  if (state.log.length && state.sample !== true &&
-      !confirm('Load the sample history? It replaces the trades, positions and cash on this account in this browser.')) return;
   let built = null;
   try { built = buildSampleHistory(); } catch { built = null; }
   if (!built) { alert('The sample history could not be built — your account was left as it is.'); return; }
+  // Nothing is destroyed by loading, so no warning is needed — but
+  // the desk is saved first. From inside the sample the snapshot is
+  // never rewritten: reloading the sample over itself keeps the
+  // original desk.
+  if (state.sample !== true) snapshotDesk();
   state = built;
   save('reset');
   renderAccount(); renderPositions(); renderLog();
 });
+
+document.getElementById('sample-exit-btn').addEventListener('click', exitSample);
 
 // ---------------- Solana wallet (Phantom-compatible) ----------------
 // Integration point: any injected Solana provider (Phantom, Solflare, Backpack)
@@ -2710,6 +2780,7 @@ walletBtn.addEventListener('click', async () => {
     try { fetch('/api/mirror/logout', { method: 'POST' }).catch(() => {}); } catch { /* the Mirror is optional */ }
     try { localStorage.removeItem(WALLET_SESSION_KEY); } catch { /* storage unavailable */ }
     state = load();
+    reconcileDeskBackup();
     walletBtn.textContent = 'Connect Solana Wallet';
     walletStatus.textContent = 'Wallet disconnected. Back on the guest paper account — the wallet\u2019s account is saved in this browser and returns when you reconnect.';
     renderAccount(); renderPositions(); renderLog();
@@ -2776,6 +2847,7 @@ walletBtn.addEventListener('click', async () => {
     walletKey = pubkey;
     try { localStorage.setItem(WALLET_SESSION_KEY, pubkey); } catch { /* storage unavailable */ }
     state = load();
+    reconcileDeskBackup();
     walletStatus.textContent = `Connected & verified: ${shortKey} (signature ${sigPreview}…) — this wallet's own paper account is loaded, saved in this browser for this wallet. Your guest account is still saved and comes back when you disconnect.`;
     walletBtn.textContent = 'Disconnect wallet';
     renderAccount(); renderPositions(); renderLog();
@@ -3137,6 +3209,7 @@ try {
     walletBtn.textContent = 'Disconnect wallet';
   }
 } catch { /* storage unavailable — boot as guest */ }
+reconcileDeskBackup();
 loadMarkets();
 loadCooking();
 loadSolana();
