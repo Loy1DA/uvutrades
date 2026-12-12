@@ -86,7 +86,6 @@ const tradeCoin = (id) => markets.find((m) => m.id === id) || searchCoins[id] ||
 let marketsFetchedAt = 0; // when the current list was successfully loaded
 let marketsBenchmark = null; // Bitcoin's 24h % change, pinned across views (see loadMarkets)
 let marketsBenchmarkSource = 'CoinGecko'; // who served the benchmark (payload.benchmarkSource): 'Pyth' when the oracle answers
-let marketsView = null;      // the ecosystem view the CURRENT list was loaded with
 let marketsStubbed = false;
 let marketsError = false;   // last load failed outright (vs. succeeded with zero rows)
 let marketsLoading = false; // in-flight guard for the auto-refresh timer
@@ -616,17 +615,51 @@ async function fetchWithTimeout(url, ms = REQUEST_TIMEOUT_MS) {
   }
 }
 
+// Same timeout, but held open until the body is parsed: fetch()
+// resolves at the headers, and clearing the timer there left a slow
+// or stalled body outside any timeout — the load then never reached
+// a terminal state and the screener sat on "Loading market data…"
+// with the previous list rendered underneath it (walk catch,
+// 2026-12-12). A load must always land somewhere: data or a failure
+// line, never a permanent "Loading…".
+async function fetchJsonWithTimeout(url, ms = REQUEST_TIMEOUT_MS) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The screener's source line has exactly two kinds of text: the
+// transient "Loading market data…" while a load is in flight, and
+// the last TERMINAL line a completed load produced (source + time,
+// or a failure line). Terminal lines are remembered here so
+// renderScreener can restore one whenever it renders with no load
+// in flight — data on screen and a stuck "Loading…" can then never
+// coexist, in any path.
+let marketsSourceLine = '';
+function setSourceLine(text) {
+  marketsSourceLine = text;
+  const src = document.getElementById('data-source');
+  if (src) src.textContent = text;
+}
+
 async function loadMarkets() {
   if (marketsLoading) return; // a refresh (manual or timer) is already in flight
   marketsLoading = true;
-  const solanaOnly = document.getElementById('solana-toggle').checked;
-  const q = solanaOnly ? '?category=solana-ecosystem&per_page=100' : '?per_page=100';
+  // The full top-100 is always the loaded list. The "Solana ecosystem
+  // only" view is a client-side filter over it (see visibleMarkets) —
+  // it used to be a second server view, and when that fetch failed
+  // the full list simply stayed on screen, so the toggle read as
+  // doing nothing at all (walk catch, 2026-12-12).
   const src = document.getElementById('data-source');
   src.textContent = 'Loading market data…';
   try {
-    const res = await fetchWithTimeout('/api/markets' + q);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const payload = await res.json();
+    const payload = await fetchJsonWithTimeout('/api/markets?per_page=100');
     const stubbed = Boolean(payload.stubbed);
     // A stubbed 200 is not a price update. If a real list is already
     // on screen, keep it, and do not move marketsFetchedAt forward.
@@ -635,7 +668,6 @@ async function loadMarkets() {
     if (!keepLastGood) {
       markets = payload.markets || [];
       marketsFetchedAt = Date.now();
-      marketsView = solanaOnly;
       marketsArePlaceholders = stubbed;
     }
     marketsStubbed = stubbed;
@@ -644,11 +676,10 @@ async function loadMarkets() {
       marketsArePlaceholders = false;
       for (const c of markets) bookWrite(c);
     }
-    // Pin the Bitcoin benchmark across views: the server attaches it
-    // to every payload, so the chasing-green rule judges against the
-    // same Bitcoin whether the full list or the Solana-ecosystem list
-    // is on screen (audit catch, 2026-12-03: the rule silently changed
-    // with the view).
+    // Pin the Bitcoin benchmark: the server attaches it to every
+    // payload, so the chasing-green rule judges against the same
+    // Bitcoin in every view (audit catch, 2026-12-03: the rule
+    // silently changed with the old server-side ecosystem view).
     if (!stubbed) {
       if (payload.benchmarkBtcChange24h != null) marketsBenchmark = payload.benchmarkBtcChange24h;
       else {
@@ -659,7 +690,7 @@ async function loadMarkets() {
     }
     // Refresh what each open position last SAW: its last known price
     // and its 7-day range. A position whose coin drops out of the
-    // loaded list (ecosystem view, failed load) keeps trading on its
+    // loaded list (filtered view, failed load) keeps trading on its
     // last real price — visibly marked stale — instead of snapping
     // back to entry and pretending to be flat.
     if (!stubbed) {
@@ -684,10 +715,10 @@ async function loadMarkets() {
     } else {
       document.getElementById('stub-banner').classList.add('hidden');
     }
-    src.textContent = markets.length
+    setSourceLine(markets.length
       ? `${payload.source} · updated ${new Date(payload.fetchedAt).toLocaleTimeString()}` +
         (payload.cached ? ' · cached (rate-limit friendly)' : '')
-      : 'No tokens returned for this view right now — try Refresh prices or the other filter.';
+      : 'No tokens returned for this view right now — try Refresh prices or the other filter.');
     // Attribution follows the feed actually serving: CoinGecko is the
     // primary and is credited as such; when the free-feed fallback is
     // serving, the line names DexScreener/DeFiLlama instead — never
@@ -709,9 +740,9 @@ async function loadMarkets() {
       marketsStubbed = true;
       showStubBanner('');
     }
-    src.textContent = markets.length
+    setSourceLine(markets.length
       ? 'Refresh failed — showing the last good prices. Check your connection; held positions still price from the book.'
-      : 'Market data failed to load — check your connection and hit Refresh prices.';
+      : 'Market data failed to load — check your connection and hit Refresh prices.');
   } finally {
     marketsLoading = false;
   }
@@ -722,12 +753,6 @@ async function loadMarkets() {
   refreshHeldPrices();
   refreshStopBreaches(); // hourly-candle stop judgments (server-cached; silent without data)
   loadRisk(); // RugCheck badges for the rows on screen (server-cached an hour)
-  // If the ecosystem switch was flipped while this load was in flight,
-  // the checkbox and the list on screen disagree — load the view the
-  // checkbox actually asks for (audit catch, 2026-12-03).
-  if (!marketsStubbed && marketsView !== null && document.getElementById('solana-toggle').checked !== marketsView) {
-    loadMarkets();
-  }
 }
 
 // Held coins missing from the list on screen get priced by id, so a
@@ -790,6 +815,32 @@ function riskBadge(c) {
   const cls = r.band === 'Good' ? 'risk-good' : r.band === 'Caution' ? 'risk-caution' : 'risk-danger';
   const title = r.topRisk ? `${r.band} — top risk: ${r.topRisk} (RugCheck)` : `${r.band} (RugCheck)`;
   return `<span class="risk-badge ${cls}" title="${esc(title)}">${r.band}</span>`;
+}
+
+// On-demand risk for ONE token — the trade box's path. The bulk
+// loadRisk pass only ever covers the rows the server's bulk answer
+// reaches, so a token can sit in the screener with no badge and no
+// data loaded (most of the top 100), and a search-found token was
+// never in the bulk request at all. When a trade box opens, ask for
+// that token specifically; the answer renders through the same
+// updateRiskWarning path as bulk data. A token RugCheck has no
+// report for answers with silence — no warning, and never a
+// fabricated one. Once per token per session: a no-report answer
+// is an answer.
+const riskRequested = new Set();
+async function ensureRiskFor(coinId) {
+  if (!coinId || riskById[coinId] || riskRequested.has(coinId)) return;
+  riskRequested.add(coinId);
+  try {
+    const res = await fetchWithTimeout(`/api/risk?ids=${encodeURIComponent(coinId)}`);
+    if (!res.ok) return;
+    const j = await res.json();
+    if (j && j.risks && typeof j.risks === 'object' && Object.keys(j.risks).length) {
+      riskById = { ...riskById, ...j.risks };
+      renderScreener();
+      updateRiskWarning();
+    }
+  } catch { /* no data, no warning — absence stays absence */ }
 }
 
 // The pre-trade warning: fires on a Danger band OR a live freeze/mint
@@ -964,13 +1015,22 @@ function searchQuery() {
 // gainers/losers views re-sort the same loaded 100 by 24h move, which
 // is where the long tail inside the list actually shows up.
 let screenerSort = 'cap'; // 'cap' | 'gainers' | 'losers'
+function solanaOnlyChecked() {
+  const t = document.getElementById('solana-toggle');
+  return Boolean(t && t.checked);
+}
 function visibleMarkets() {
   const q = searchQuery();
-  const list = q
+  let list = q
     ? markets.filter((c) =>
       (c.name || '').toLowerCase().includes(q) ||
       (c.symbol || '').toLowerCase().includes(q))
     : [...markets];
+  // The Solana-ecosystem view is a filter over the loaded list, not a
+  // second list: membership is the marker the server stamps on each
+  // row (the desk's tracked Solana set — the CoinGecko payload itself
+  // carries no ecosystem field). Unmarked rows are not Solana rows.
+  if (solanaOnlyChecked()) list = list.filter((c) => c.solana_ecosystem === true);
   if (screenerSort === 'gainers') list.sort((a, b) => (b.price_change_percentage_24h ?? -Infinity) - (a.price_change_percentage_24h ?? -Infinity));
   else if (screenerSort === 'losers') list.sort((a, b) => (a.price_change_percentage_24h ?? Infinity) - (b.price_change_percentage_24h ?? Infinity));
   return list;
@@ -979,7 +1039,10 @@ function visibleMarkets() {
 function renderSearchCount(visibleCount) {
   const el = document.getElementById('search-count');
   if (!el) return;
-  el.textContent = markets.length && searchQuery()
+  // The count speaks whenever the table is a filtered view of the
+  // loaded list — a search, the Solana filter, or both — and always
+  // counts the rows the current filters actually leave.
+  el.textContent = markets.length && (searchQuery() || solanaOnlyChecked())
     ? `${visibleCount} of ${markets.length} tokens`
     : '';
 }
@@ -1036,6 +1099,14 @@ function renderScreenerMore(totalVisible) {
 
 function renderScreener() {
   const body = document.getElementById('screener-body');
+  // Rendering data with no load in flight retires the loading text:
+  // the source line falls back to the last terminal line a completed
+  // load produced, so a rendered table can never sit under a stuck
+  // "Loading market data…" (walk catch, 2026-12-12).
+  if (!marketsLoading && marketsSourceLine) {
+    const src = document.getElementById('data-source');
+    if (src && src.textContent !== marketsSourceLine) src.textContent = marketsSourceLine;
+  }
   const visible = visibleMarkets();
   renderSearchCount(visible.length);
   if (!markets.length) {
@@ -1046,7 +1117,9 @@ function renderScreener() {
     return;
   }
   if (!visible.length) {
-    body.innerHTML = '<tr><td colspan="10" class="muted">No tokens match your search. Clear the search to see the full list.</td></tr>';
+    body.innerHTML = searchQuery()
+      ? '<tr><td colspan="10" class="muted">No tokens match your search. Clear the search to see the full list.</td></tr>'
+      : '<tr><td colspan="10" class="muted">No Solana-ecosystem tokens in the loaded list right now. Untick the filter to see the full list.</td></tr>';
     renderScreenerMore(0);
     return;
   }
@@ -2452,6 +2525,7 @@ function openTradeModal(coinId) {
   // Surface habit flags BEFORE the trade can be confirmed — that's the point.
   showModalFlags(computeOpenFlags(coin, Date.now()));
   updateRiskWarning(); // RugCheck warning rides alongside, in its own line
+  ensureRiskFor(coin.id); // …and if this token's risk was never loaded, fetch it now
   modal.classList.remove('hidden');
 }
 
@@ -2833,9 +2907,13 @@ document.getElementById('trade-cancel').addEventListener('click', () => {
   modal.classList.add('hidden'); showModalFlags([]);
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
+  if (e.key !== 'Escape') return;
+  if (!modal.classList.contains('hidden')) {
     abandonTradeBox();
     modal.classList.add('hidden'); showModalFlags([]);
+  }
+  if (resetModal && !resetModal.classList.contains('hidden')) {
+    resetModal.classList.add('hidden');
   }
 });
 modal.addEventListener('click', (e) => {
@@ -2852,9 +2930,30 @@ document.getElementById('token-search').addEventListener('input', () => {
   // long tail (audit round 3).
   clearTimeout(searchTimer);
   const q = document.getElementById('token-search').value.trim();
+  // The results box belongs to the query that produced it. The moment
+  // the query changes, the old results come down and the box shows a
+  // searching state instead — a slow answer must never leave the
+  // PREVIOUS query's tokens standing under the new one (walk catch,
+  // 2026-12-12: "zzzqqq" displayed Solana tokens for ~15 s).
+  if (q !== searchBoxQuery) {
+    searchBoxQuery = q;
+    searchSeq += 1; // any in-flight answer for the old query is orphaned now
+    showSearchState(q);
+  }
   searchTimer = setTimeout(() => runGlobalSearch(q), 350);
 });
 let searchTimer = null;
+// The query the search-results box currently speaks for (results,
+// searching state, or hidden). Compared against the live input so a
+// changed query retires the old box immediately, not on response.
+let searchBoxQuery = '';
+function showSearchState(q) {
+  const box = document.getElementById('search-results');
+  if (!box) return;
+  if (!q || q.length < 2) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.innerHTML = '<p class="muted small">Searching beyond the top 100…</p>';
+  box.classList.remove('hidden');
+}
 // Every search call takes the next sequence number — including the
 // short-query calls that just clear the box. A response (or an error)
 // that comes back after a newer call started changes nothing, so a
@@ -2865,11 +2964,15 @@ async function runGlobalSearch(q) {
   const box = document.getElementById('search-results');
   if (!box) return;
   if (!q || q.length < 2) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  // However the search was triggered, the box enters its searching
+  // state before the fetch — never stale results under a new query.
+  if (searchBoxQuery !== q) searchBoxQuery = q;
+  showSearchState(q);
   try {
     const res = await fetchWithTimeout('/api/search?q=' + encodeURIComponent(q));
     if (!res.ok) throw new Error('search failed');
     const d = await res.json();
-    if (mySeq !== searchSeq) return; // a newer search owns the box now
+    if (mySeq !== searchSeq || searchBoxQuery !== q) return; // a newer search owns the box now
     const results = (d.results || []).filter((r) => !markets.find((mk) => mk.id === r.id));
     if (!results.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
     box.innerHTML = '<p class="muted small">Beyond the top 100 — live from CoinGecko search:</p>' + results.map((r) =>
@@ -2879,7 +2982,7 @@ async function runGlobalSearch(q) {
     box.classList.remove('hidden');
     box.querySelectorAll('[data-search-buy]').forEach((b) =>
       b.addEventListener('click', () => buySearchResult(b.dataset.searchBuy)));
-  } catch { if (mySeq === searchSeq) { box.classList.add('hidden'); box.innerHTML = ''; } }
+  } catch { if (mySeq === searchSeq && searchBoxQuery === q) { box.classList.add('hidden'); box.innerHTML = ''; } }
 }
 async function buySearchResult(coinId) {
   try {
@@ -2895,7 +2998,9 @@ async function buySearchResult(coinId) {
 }
 const screenerMoreBtn = document.getElementById('screener-more');
 if (screenerMoreBtn) screenerMoreBtn.addEventListener('click', showMoreScreener);
-document.getElementById('solana-toggle').addEventListener('change', loadMarkets);
+// The ecosystem toggle is a pure view filter over the loaded list —
+// flipping it re-renders, it never refetches (see visibleMarkets).
+document.getElementById('solana-toggle').addEventListener('change', renderScreener);
 for (const [viewId, sort] of [['view-cap', 'cap'], ['view-gainers', 'gainers'], ['view-losers', 'losers']]) {
   const viewBtn = document.getElementById(viewId);
   if (!viewBtn) continue;
@@ -2909,13 +3014,28 @@ for (const [viewId, sort] of [['view-cap', 'cap'], ['view-gainers', 'gainers'], 
     renderScreener();
   });
 }
+// Reset is a two-step: the button opens the confirmation, and only
+// the confirmation's own Reset button wipes. One click on the desk
+// must never be enough to erase positions, log and score (walk
+// catch, 2026-12-12 — the old native confirm() read as no
+// confirmation at all in the walker's browser).
+const resetModal = document.getElementById('reset-modal');
 document.getElementById('reset-btn').addEventListener('click', () => {
   // In sample mode Reset is the exit door, not a wipe: it restores
   // the desk that was saved when the sample was loaded.
   if (state.sample === true) { exitSample(); return; }
-  if (!confirm('Reset the paper account and clear the decision log?')) return;
+  resetModal.classList.remove('hidden');
+});
+document.getElementById('reset-cancel').addEventListener('click', () => {
+  resetModal.classList.add('hidden');
+});
+document.getElementById('reset-confirm').addEventListener('click', () => {
+  resetModal.classList.add('hidden');
   state = defaultState(); save('reset');
   renderAccount(); renderPositions(); renderLog();
+});
+resetModal.addEventListener('click', (e) => {
+  if (e.target === resetModal) resetModal.classList.add('hidden');
 });
 
 // ---------------- sample history ----------------
@@ -3402,7 +3522,7 @@ walletBtn.addEventListener('click', async () => {
     return;
   }
   if (typeof provider.connect !== 'function') {
-    walletStatus.textContent = 'A wallet extension was detected but it does not look like a Solana wallet. Try Phantom, Solflare, or Backpack.';
+    walletStatus.textContent = 'That wallet doesn\'t look like a Solana wallet — try Phantom or Solflare.';
     return;
   }
 
@@ -3412,9 +3532,12 @@ walletBtn.addEventListener('click', async () => {
     const resp = await provider.connect();
     pubkey = (resp.publicKey || provider.publicKey).toString();
   } catch (err) {
+    // Plain sentences only: a provider's raw exception text (e.g.
+    // "provider.connect is not a function") is developer language,
+    // never a user message (walk catch, 2026-12-12).
     walletStatus.textContent = isUserRejection(err)
       ? 'Connection request declined in the wallet — nothing was connected. Click Connect when you are ready to approve it.'
-      : 'Wallet connection failed: ' + (err.message || err);
+      : 'Couldn\'t connect to your wallet. Make sure Phantom or Solflare is installed and unlocked, then try again.';
     return;
   }
   const shortKey = `${pubkey.slice(0, 4)}…${pubkey.slice(-4)}`;
@@ -3461,7 +3584,7 @@ walletBtn.addEventListener('click', async () => {
   } catch (err) {
     walletStatus.textContent = isUserRejection(err)
       ? `Connected: ${shortKey}, but the signature was declined — wallet not verified. Click Connect to try signing again.`
-      : `Connected: ${shortKey}, but signing failed: ` + (err.message || err);
+      : `Connected: ${shortKey}, but signing didn't go through — make sure the wallet is unlocked, then click Connect to try again.`;
   }
 });
 
@@ -3496,6 +3619,16 @@ function mirrorErrText(j) {
   if (code === 'NOT_PROVEN' || code === 'PROOF_EXPIRED') return 'Proof expired — run again to re-sign.';
   if (code === 'SIGNATURE_INVALID') return 'That signature did not verify — run it again.';
   return 'Something went wrong — run it again.';
+}
+
+// A server-step failure, tagged as one of OUR sentences: the catch
+// at the bottom of mirrorRun may show a tagged error's message
+// verbatim, and must map everything else (above all a wallet
+// provider's raw exception text) to a plain fallback instead.
+function mirrorServerError(j) {
+  const e = new Error(mirrorErrText(j));
+  e.plain = true;
+  return e;
 }
 
 function mirrorEl(tag, cls, text) {
@@ -3716,6 +3849,13 @@ async function mirrorRun() {
     mirrorStatus.innerHTML = 'No Solana wallet detected in this browser. Install <a href="https://phantom.app" target="_blank" rel="noopener">Phantom</a> (or another Solana wallet), then try again.';
     return;
   }
+  if (typeof provider.connect !== 'function') {
+    // A non-Solana provider (e.g. an Ethereum-only wallet) answers
+    // here — calling connect() on it threw a raw TypeError that used
+    // to be printed straight into this line (walk catch, 2026-12-12).
+    mirrorStatus.textContent = 'That wallet doesn\'t look like a Solana wallet — try Phantom or Solflare.';
+    return;
+  }
   mirrorRunBtn.disabled = true;
   try {
     let address = walletKey;
@@ -3727,7 +3867,7 @@ async function mirrorRun() {
       if (!address) {
         mirrorStatus.textContent = isUserRejection(err)
           ? 'Connection declined — the Mirror needs your wallet connected to sign its proof.'
-          : 'Wallet connection failed: ' + (err.message || err);
+          : 'Couldn\'t connect to your wallet. Make sure Phantom or Solflare is installed and unlocked, then try again.';
         return;
       }
     }
@@ -3742,12 +3882,12 @@ async function mirrorRun() {
     mirrorStatus.textContent = 'Asking the server for a challenge…';
     let res = await fetch('/api/mirror/challenge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address }) });
     let j = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(mirrorErrText(j));
+    if (!res.ok) throw mirrorServerError(j);
     mirrorStatus.textContent = 'Sign the Mirror proof in your wallet — read-only, no transaction.';
     const { signature } = await provider.signMessage(new TextEncoder().encode(j.message), 'utf8');
     res = await fetch('/api/mirror/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address, message: j.message, signature: mirrorB58Encode(signature) }) });
     j = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(mirrorErrText(j));
+    if (!res.ok) throw mirrorServerError(j);
     mirrorStatus.textContent = 'Proven — reading your last 90 days of swaps…';
     const poll = setInterval(async () => {
       try {
@@ -3763,13 +3903,16 @@ async function mirrorRun() {
     } finally {
       clearInterval(poll);
     }
-    if (!res.ok) throw new Error(mirrorErrText(j));
+    if (!res.ok) throw mirrorServerError(j);
     renderMirror(j);
     mirrorStatus.textContent = 'Done — your Mirror report is below.';
   } catch (err) {
+    // Only tagged errors (our own server-step sentences) may show
+    // their message; a wallet provider's raw exception text maps to
+    // the plain fallback, never onto the page.
     mirrorStatus.textContent = isUserRejection(err)
       ? 'Signature declined in the wallet — nothing was proven or read.'
-      : 'Mirror stopped: ' + (err.message || err);
+      : (err && err.plain ? err.message : 'Something went wrong while running the Mirror — try again.');
   } finally {
     mirrorRunBtn.disabled = false;
   }
@@ -3785,9 +3928,30 @@ if (mirrorRunBtn) mirrorRunBtn.addEventListener('click', mirrorRun);
 // RPC is unreachable — no placeholder numbers, ever.
 let solanaSlot = null;
 let slotFetchAbort = null;
-// Slot reading returned at confirm, used only as that trade's stamp.
-// The server may answer cached: true, so the stamp can be up to about
-// 30 seconds old. Null on failure or after the 3 second timeout.
+// ONE home for a Solana status reading: the "Built on Solana" strip
+// and the trade-stamp fetch both land here, so the slot the strip
+// shows and the slot a trade is stamped with are the same newest
+// reading — never two caches disagreeing on the page (walk catch,
+// 2026-12-12: the strip sat ~264 slots behind a trade stamp). A
+// reading older than the one already held changes nothing.
+function applySolanaStatus(d) {
+  if (!d || d.slot == null) return;
+  if (solanaSlot != null && d.slot < solanaSlot) return;
+  solanaSlot = d.slot;
+  if (d.epoch == null) return; // slot recorded; the strip needs the full reading
+  const el = document.getElementById('solana-strip');
+  if (!el) return;
+  el.textContent = `Solana mainnet · Slot ${Number(d.slot).toLocaleString('en-US')} · Epoch ${d.epoch}` +
+    (d.tps != null ? ` · ~${Math.round(d.tps).toLocaleString('en-US')} TPS` : '') +
+    (d.solPricePyth != null ? ` · SOL ${fmtPrice(d.solPricePyth)} (Pyth)` : '') +
+    (d.source && /Helius/.test(d.source) ? ' — live from the Solana RPC (via Helius)' : ' — live from the Solana RPC');
+  el.classList.remove('hidden');
+}
+// Slot reading returned at confirm, used as that trade's stamp — and
+// applied to the shared state above, so the strip catches up to the
+// stamp it just handed out. The server may answer cached: true, so
+// the stamp can be up to about 30 seconds old. Null on failure or
+// after the 3 second timeout.
 async function fetchSlotAtConfirm() {
   const ctrl = new AbortController();
   slotFetchAbort = ctrl;
@@ -3796,6 +3960,7 @@ async function fetchSlotAtConfirm() {
     const res = await fetch('/api/solana', { signal: ctrl.signal });
     if (!res.ok) return { slot: null, cached: false };
     const d = await res.json();
+    if (d && d.slot != null) applySolanaStatus(d);
     return { slot: d && d.slot != null ? d.slot : null, cached: Boolean(d && d.cached) };
   } catch {
     return { slot: null, cached: false };
@@ -3809,15 +3974,7 @@ async function loadSolana() {
     const res = await fetch('/api/solana');
     if (!res.ok) return;
     const d = await res.json();
-    if (!d || d.slot == null) return;
-    solanaSlot = d.slot;
-    const el = document.getElementById('solana-strip');
-    if (!el) return;
-    el.textContent = `Solana mainnet · Slot ${Number(d.slot).toLocaleString('en-US')} · Epoch ${d.epoch}` +
-      (d.tps != null ? ` · ~${Math.round(d.tps).toLocaleString('en-US')} TPS` : '') +
-      (d.solPricePyth != null ? ` · SOL ${fmtPrice(d.solPricePyth)} (Pyth)` : '') +
-      (d.source && /Helius/.test(d.source) ? ' — live from the Solana RPC (via Helius)' : ' — live from the Solana RPC');
-    el.classList.remove('hidden');
+    applySolanaStatus(d);
   } catch { /* chain data is a bonus; silence on failure */ }
 }
 

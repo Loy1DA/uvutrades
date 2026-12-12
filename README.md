@@ -168,8 +168,12 @@ price come from it:
   erasing it. Positions are valued from the book (Now, unrealized P&L
   and equity all read it), and a sale pauses only when a position's
   price goes stale with no live price reachable.
-- **Solana focus:** the "Solana ecosystem only" toggle re-queries the same
-  endpoint with `category=solana-ecosystem`.
+- **Solana focus:** the "Solana ecosystem only" toggle filters the loaded
+  list in the browser. CoinGecko's payload carries no ecosystem field, so
+  the server stamps each row `solana_ecosystem` from membership in the
+  desk's tracked Solana set (id ↔ mint in `feeds.js`), and the toggle
+  renders only the stamped rows — no second fetch, so it cannot fail
+  silently the way a separate view could.
 - **What it drives:** the screener table (price, 24h change, 24h volume,
   market cap, rank, and a **7-day sparkline** in every row, drawn from the
   `sparkline_in_7d` price series the markets request now returns),

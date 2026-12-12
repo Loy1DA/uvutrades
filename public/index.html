@@ -381,6 +381,18 @@
   </div>
 </div>
 
+<!-- Reset confirmation: wiping the desk is one deliberate two-step, never one click -->
+<div id="reset-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h3>Reset everything?</h3>
+    <p class="muted">This clears every open position, the whole decision log and your Habit Score, and puts the paper account back to $10,000. It cannot be undone.</p>
+    <div class="modal-actions">
+      <button type="button" id="reset-cancel" class="btn btn-ghost">Cancel</button>
+      <button type="button" id="reset-confirm" class="btn btn-primary">Reset</button>
+    </div>
+  </div>
+</div>
+
 <footer>
   <p>Built for the <strong>Long Tail</strong> hackathon (CoinGecko API × Superteam, Solana) — Trading &amp; Financial Markets track.</p>
   <p class="solana-badge"><img src="logo-mark.webp" alt="" width="20" height="20"> <span>Built on <strong>Solana</strong></span></p>

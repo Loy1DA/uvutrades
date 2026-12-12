@@ -682,8 +682,20 @@ const server = http.createServer(async (req, res) => {
     const idsParam = (url.searchParams.get('ids') || '')
       .split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[a-z0-9-]+$/.test(s)).slice(0, 25);
     const perPage = Math.min(Math.max(parseInt(url.searchParams.get('per_page') || '50', 10) || 50, 1), MAX_MARKETS);
+    // Solana-ecosystem marker: the CoinGecko markets payload carries
+    // no chain/ecosystem field, so membership in the desk's tracked
+    // Solana set (feeds.TOKEN_MAP, id ↔ mint) is the marker. The
+    // client's "Solana ecosystem only" filter reads it — the filter
+    // itself is client-side over the full loaded list, so it can
+    // never silently fail the way a second server view could (a
+    // failed category fetch used to leave the full list on screen,
+    // indistinguishable from the filter doing nothing).
+    const markSolana = (rows) => {
+      for (const row of rows || []) row.solana_ecosystem = feeds.BY_ID.has(row.id);
+    };
     try {
       const payload = await fetchMarkets({ category, perPage, ids: idsParam.length ? idsParam : null });
+      markSolana(payload.markets);
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify(payload));
     } catch (err) {
@@ -691,6 +703,7 @@ const server = http.createServer(async (req, res) => {
       // stubReason carries the failure (e.g. "CoinGecko responded 429") so the UI
       // can show a clean, specific message instead of a generic error.
       console.warn(`[api] CoinGecko fetch failed (${err.message}); serving STUB data`);
+      markSolana(STUB_MARKETS);
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({
         stubbed: true,

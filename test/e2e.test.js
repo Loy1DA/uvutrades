@@ -369,7 +369,9 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   const widePayload = () => ({
     stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(),
     markets: [
-      coin('surge-token', 'Surge Token', 'srg', surgePrice, 12),
+      // surge-token carries the server's Solana-ecosystem stamp (the
+      // tracked-set marker); the other two do not.
+      { ...coin('surge-token', 'Surge Token', 'srg', surgePrice, 12), solana_ecosystem: true },
       coin('steady-token', 'Steady Token', 'std', 50, 1),
       coin('quiet-token', 'Quiet Token', 'qtt', 10, 0),
     ],
@@ -383,10 +385,27 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   });
   await run('loadMarkets()');
   check('app requests per_page=100', lastMarketUrl.includes('per_page=100'));
+  // The Solana-ecosystem view is a client-side filter over the loaded
+  // list (walk fix, 2026-12-12): the old second server view could
+  // fail silently and leave the full list standing, so the toggle
+  // read as doing nothing. Now flipping it refetches nothing and
+  // simply re-renders the marked rows.
+  lastMarketUrl = '';
   getEl('solana-toggle').checked = true;
-  await run('loadMarkets()');
-  check('Solana view also requests per_page=100', lastMarketUrl.includes('category=solana-ecosystem') && lastMarketUrl.includes('per_page=100'));
+  getEl('solana-toggle')._handlers.change();
+  check('Solana filter: flipping the toggle refetches nothing (no second view to fail)',
+    lastMarketUrl === '');
+  check('Solana filter: only the marked Solana-ecosystem rows stay on screen',
+    getEl('screener-body').innerHTML.includes('Surge Token') &&
+    !getEl('screener-body').innerHTML.includes('Steady Token') &&
+    !getEl('screener-body').innerHTML.includes('Quiet Token'));
+  check('Solana filter: the count line tells the filtered truth',
+    getEl('search-count').textContent.includes('1 of 3'));
   getEl('solana-toggle').checked = false;
+  getEl('solana-toggle')._handlers.change();
+  check('Solana filter: unticking restores the full list and clears the count',
+    ['Surge Token', 'Steady Token', 'Quiet Token'].every((n) => getEl('screener-body').innerHTML.includes(n)) &&
+    getEl('search-count').textContent === '');
   await run('loadMarkets()');
 
   const searchBox = getEl('token-search');
@@ -2626,6 +2645,222 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     check('market mood: a failed fetch lands in the same honest unavailable state',
       gM('mood-value').textContent === '—' && gM('mood-needle').classList.contains('hidden'));
   }
+
+  // ---- walk fix pass 2 (2026-12-12): reset gate, wallet error
+  // language, on-demand risk, search state, loading line, slot unity --
+  {
+    // FIX 2 — reset is a two-step: the desk button opens a
+    // confirmation; only the confirmation's Reset button wipes.
+    const tR = buildContext({ 'uvutrades.v1': JSON.stringify({
+      cash: 5000, realized: -100,
+      positions: [{ id: 'p1', coinId: 'solana', symbol: 'SOL', name: 'Solana', qty: 5, entryPrice: 100, openedAt: 1700000000000, reason: '', exitPlan: '', exitTarget: null, exitStop: null, flags: [], lastPrice: 100, lastPriceAt: 1700000000000, lots: [{ ts: 1700000000000, qty: 5, price: 100 }] }],
+      log: [{ ts: 1700000000000, type: 'open', symbol: 'SOL', name: 'Solana', sizeUsd: 500, price: 100, reason: '', exitPlan: '', exitTarget: null, exitStop: null, flags: [] }],
+      lastCloseByCoin: {}, lastFullCloseByCoin: {}, lastClose: null, lastTradeAt: 1700000000000,
+    }) });
+    const gR = tR.getEl, runR = tR.run;
+    await tick(10);
+    gR('reset-btn')._handlers.click();
+    check('reset gate: one click on Reset wipes nothing — it opens the confirmation',
+      runR('state.cash') === 5000 && runR('state.log.length') === 1 && runR('state.positions.length') === 1 &&
+      !gR('reset-modal').classList.contains('hidden'));
+    gR('reset-cancel')._handlers.click();
+    check('reset gate: Cancel closes the confirmation and still wipes nothing',
+      gR('reset-modal').classList.contains('hidden') && runR('state.cash') === 5000 && runR('state.log.length') === 1);
+    gR('reset-btn')._handlers.click();
+    gR('reset-confirm')._handlers.click();
+    check('reset gate: only the confirmation\'s Reset button wipes — back to a clean $10,000 desk',
+      gR('reset-modal').classList.contains('hidden') && runR('state.cash') === 10_000 &&
+      runR('state.log.length') === 0 && runR('state.positions.length') === 0);
+    check('reset gate: the confirmation names what a reset clears (positions, log, score, back to $10,000)',
+      pageHtml.includes('Reset everything?') && pageHtml.includes('id="reset-confirm"') &&
+      pageHtml.includes('id="reset-cancel"') && pageHtml.includes('puts the paper account back to $10,000'));
+  }
+  {
+    // FIX 3 — wallet failures speak plain sentences; a provider's
+    // raw exception text never reaches the page.
+    const tW = buildContext();
+    const gW = tW.getEl;
+    await tick(10);
+    tW.sandbox.phantom = { solana: { isPhantom: true } }; // present, but no connect()
+    await gW('wallet-btn')._handlers.click();
+    check('wallet errors: a non-Solana provider gets a plain sentence, not a raw error',
+      gW('wallet-status').textContent.includes("doesn't look like a Solana wallet") &&
+      gW('wallet-status').textContent.includes('Phantom or Solflare') &&
+      !gW('wallet-status').textContent.includes('is not a function'));
+    tW.sandbox.phantom = { solana: { connect: async () => { throw new Error('provider.connect is not a function'); } } };
+    await gW('wallet-btn')._handlers.click();
+    check('wallet errors: a raw provider failure maps to the plain connect message',
+      gW('wallet-status').textContent.includes("Couldn't connect to your wallet") &&
+      gW('wallet-status').textContent.includes('installed and unlocked') &&
+      !gW('wallet-status').textContent.includes('is not a function'));
+
+    const tMi = buildContext();
+    const gMi = tMi.getEl, runMi = tMi.run;
+    await tick(10);
+    tMi.sandbox.phantom = { solana: {} }; // a provider, but not a Solana one
+    await runMi('mirrorRun()');
+    check('wallet errors: the Mirror names a non-Solana wallet plainly (the walk\'s raw TypeError is gone)',
+      gMi('mirror-status').textContent.includes("doesn't look like a Solana wallet") &&
+      !gMi('mirror-status').textContent.includes('is not a function'));
+    tMi.sandbox.phantom = { solana: { connect: async () => { throw new Error('provider.connect exploded internally'); } } };
+    await runMi('mirrorRun()');
+    check('wallet errors: the Mirror maps a raw connect failure to the plain message',
+      gMi('mirror-status').textContent.includes("Couldn't connect to your wallet") &&
+      !gMi('mirror-status').textContent.includes('exploded internally'));
+    tMi.sandbox.phantom = { solana: {
+      connect: async () => ({ publicKey: { toString: () => 'SomePubkey1111111111111111111111111111111' } }),
+      signMessage: async () => { throw new Error('signMessage blew up: 0xdeadbeef'); },
+    } };
+    tMi.setFetch(async (url) => String(url).includes('/api/mirror/challenge')
+      ? { ok: true, json: async () => ({ message: 'challenge' }) }
+      : { ok: true, json: async () => ({}) });
+    await runMi('mirrorRun()');
+    check('wallet errors: a raw signing failure lands on the plain Mirror fallback',
+      gMi('mirror-status').textContent.includes('Something went wrong while running the Mirror') &&
+      !gMi('mirror-status').textContent.includes('blew up'));
+    check('wallet errors: app.js never interpolates a raw error message into a wallet or Mirror status',
+      !appJs.includes("'Wallet connection failed: ' +") && !appJs.includes("'Mirror stopped: ' +") &&
+      !appJs.includes("'but signing failed: ' +"));
+  }
+  {
+    // FIX 4 — the trade box fetches its own token's risk on demand.
+    const tK = buildContext();
+    const gK = tK.getEl, runK = tK.run;
+    const riskCalls = [];
+    tK.setFetch(async (url) => {
+      const u = String(url);
+      if (u.includes('/api/risk')) {
+        riskCalls.push(u);
+        // The bulk ask (several ids) answers with nothing for bonk —
+        // only the single-token ask gets its report, like a token the
+        // bulk answer never reached.
+        if (/ids=bonk$/.test(u)) {
+          return { ok: true, json: async () => ({ risks: { bonk: { scoreNormalised: 91, band: 'Danger', risks: [], topRisk: 'High holder concentration', lpLockedPct: 5, mintAuthority: true, freezeAuthority: false } }, source: 'RugCheck' }) };
+        }
+        return { ok: true, json: async () => ({ risks: {}, source: 'RugCheck' }) };
+      }
+      if (u.includes('/api/markets')) return { ok: true, json: async () => ({ stubbed: false, source: 'test', fetchedAt: new Date().toISOString(), markets: [coin('bonk', 'Bonk', 'bonk', 0.2, 5), coin('plain-token', 'Plain Token', 'pln', 3, 1)] }) };
+      return { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) };
+    });
+    await tick(10);
+    await runK('loadMarkets()');
+    await tick(10);
+    check('risk on demand: the bulk pass left bonk without a badge (nothing loaded, nothing shown)',
+      !gK('screener-body').innerHTML.includes('risk-badge'));
+    runK("openTradeModal('bonk')");
+    await tick(10);
+    check('risk on demand: opening the trade box fetched this token\'s risk and the warning fired',
+      riskCalls.some((u) => /ids=bonk$/.test(u)) &&
+      !gK('modal-risk').classList.contains('hidden') && gK('modal-risk').textContent.includes('mint'));
+    gK('f-size').value = '100';
+    await gK('trade-form')._handlers.submit({ preventDefault() {} });
+    await tick();
+    check('risk on demand: the fetched warning still never blocks the trade',
+      runK("state.log.filter((e) => e.type === 'open').length") === 1);
+    runK("openTradeModal('plain-token')");
+    await tick(10);
+    check('risk on demand: a token with no RugCheck report gets no warning — absence stays absence',
+      gK('modal-risk').classList.contains('hidden') && gK('modal-risk').textContent === '');
+  }
+  {
+    // FIX 5 — a changed query retires the old results immediately.
+    const tS5 = buildContext();
+    const gS5 = tS5.getEl, runS5 = tS5.run;
+    let zzzResolve = null;
+    tS5.setFetch(async (url) => {
+      const u = String(url);
+      if (u.includes('/api/search')) {
+        if (u.includes('q=alpha')) return { ok: true, json: async () => ({ results: [{ id: 'alpha-token', name: 'Alpha Token', symbol: 'alp', market_cap_rank: 300 }] }) };
+        if (u.includes('q=zzzqqq')) return new Promise((res) => { zzzResolve = () => res({ ok: true, json: async () => ({ results: [] }) }); });
+        return { ok: true, json: async () => ({ results: [] }) };
+      }
+      if (u.includes('/api/markets')) return { ok: true, json: async () => ({ stubbed: false, source: 'test', fetchedAt: new Date().toISOString(), markets: [coin('bitcoin', 'Bitcoin', 'btc', 100, 0)] }) };
+      return { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) };
+    });
+    await tick(10);
+    await runS5('loadMarkets()');
+    await runS5("runGlobalSearch('alpha')");
+    check('search state: the first query renders its results',
+      gS5('search-results').innerHTML.includes('Alpha Token'));
+    const zzzPromise = runS5("runGlobalSearch('zzzqqq')");
+    await tick(3);
+    check('search state: a new query replaces the old results with a searching state at once',
+      gS5('search-results').innerHTML.includes('Searching beyond the top 100') &&
+      !gS5('search-results').innerHTML.includes('Alpha Token') &&
+      !gS5('search-results').classList.contains('hidden'));
+    zzzResolve(); await zzzPromise; await tick();
+    check('search state: an empty answer clears the box (no stale results, no stuck searching state)',
+      gS5('search-results').classList.contains('hidden') && gS5('search-results').innerHTML === '');
+    await runS5("runGlobalSearch('alpha')");
+    const sbox = gS5('token-search');
+    sbox.value = 'zzzqqq'; sbox._handlers.input();
+    check('search state: the keystroke itself retires the old results, before any answer',
+      gS5('search-results').innerHTML.includes('Searching beyond the top 100') &&
+      !gS5('search-results').innerHTML.includes('Alpha Token'));
+  }
+  {
+    // FIX 7 — the loading line always lands: data rendered ⇒ no
+    // "Loading market data…" left standing.
+    const tL = buildContext();
+    const gL = tL.getEl, runL = tL.run;
+    let marketsResolve = null;
+    tL.setFetch(async (url) => {
+      const u = String(url);
+      if (u.includes('/api/markets')) return new Promise((res) => { marketsResolve = () => res({ ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [coin('solana', 'Solana', 'sol', 150, 2)] }) }); });
+      return { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) };
+    });
+    await tick(10); // let the boot load (default payload) settle first
+    const inFlight = runL('loadMarkets()'); // this load hangs on the deferred response
+    await tick(3);
+    check('loading line: while a load is in flight the line says so',
+      gL('data-source').textContent === 'Loading market data…');
+    marketsResolve();
+    await inFlight; await tick(10);
+    check('loading line: when data renders, the line becomes the source line',
+      gL('data-source').textContent.includes('CoinGecko API (test)') && gL('screener-body').innerHTML.includes('Solana'));
+    gL('data-source').textContent = 'Loading market data…'; // a stray writer, as the walker found it
+    runL('renderScreener()');
+    check('loading line: rendering with no load in flight retires a stuck loading line',
+      gL('data-source').textContent.includes('CoinGecko API (test)'));
+  }
+  {
+    // FIX 8 — one slot reading, page-wide: the strip and the trade
+    // stamp read through the same state.
+    const tU = buildContext();
+    const gU = tU.getEl, runU = tU.run;
+    let slotNow = 1000;
+    tU.setFetch(async (url) => {
+      const u = String(url);
+      if (u.includes('/api/solana')) return { ok: true, json: async () => ({ slot: slotNow, epoch: 900, tps: 2500, source: 'Solana RPC (public mainnet)' }) };
+      if (u.includes('/api/markets')) return { ok: true, json: async () => ({ stubbed: false, source: 'test', fetchedAt: new Date().toISOString(), markets: [coin('solana', 'Solana', 'sol', 150, 2)] }) };
+      return { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) };
+    });
+    await tick(10);
+    await runU('loadMarkets()');
+    await runU('loadSolana()');
+    check('slot unity: the strip shows the current reading',
+      gU('solana-strip').textContent.includes('Slot 1,000'));
+    slotNow = 1264; // the chain moved on; a trade confirm fetches the newer slot
+    runU("openTradeModal('solana')");
+    gU('f-size').value = '100';
+    await gU('trade-form')._handlers.submit({ preventDefault() {} });
+    await tick();
+    check('slot unity: the trade is stamped with the confirm-time slot',
+      runU("state.log.filter((e) => e.type === 'open').slice(-1)[0].slot") === 1264);
+    check('slot unity: the strip caught up to the stamp — one reading, page-wide',
+      gU('solana-strip').textContent.includes('Slot 1,264'));
+    slotNow = 900; // a stale (older) reading must never move the strip backwards
+    await runU('loadSolana()');
+    check('slot unity: an older reading never drags the strip backwards',
+      gU('solana-strip').textContent.includes('Slot 1,264'));
+  }
+  // FIX 6 — anchor offsets live in the stylesheet, sized to the header.
+  check('anchors: the anchored sections carry a header-sized scroll margin (nav jumps land on the section)',
+    stylesCss.includes('.feature, .solana-section { scroll-margin-top: 6.5rem; }') &&
+    stylesCss.includes('.desk { display: flex; flex-direction: column; gap: 1rem; scroll-margin-top: 6.5rem; }'));
+  const mobileCssIdx = stylesCss.indexOf('@media (max-width: 860px)');
+  check('anchors: the wrapped (mobile) header gets a taller anchor offset to match',
+    mobileCssIdx !== -1 && stylesCss.slice(mobileCssIdx).includes('.feature, .desk, .solana-section { scroll-margin-top: 11rem; }'));
 
   console.log(`\nAll ${passed} checks passed.`);
 })().catch((err) => { console.error(err.message || err); process.exit(1); });
