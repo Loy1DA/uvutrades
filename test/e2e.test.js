@@ -2367,6 +2367,14 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('name="twitter:image" content="https://paper-desk-tc1w.onrender.com/og-lockup.png"'));
   check('og: the card image ships in public/ where the server serves it',
     fs.existsSync(path.join(__dirname, '..', 'public', 'og-lockup.png')));
+  const legalHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'legal.html'), 'utf8');
+  check('legal: the Privacy & Terms page carries the title, effective date, contact and desk back-link',
+    legalHtml.includes('<title>Privacy &amp; Terms — UvU Trades</title>') &&
+    legalHtml.includes('Effective December 12, 2026') &&
+    legalHtml.includes('mailto:uvutrades@gmail.com') &&
+    legalHtml.includes('href="/">← Back to the desk</a>'));
+  check('legal: the footer links to the Privacy & Terms page',
+    pageHtml.includes('<a href="/legal">Privacy &amp; Terms</a>'));
   check("cooking: the What's Cooking panel renders open by default",
     pageHtml.includes('<details class="cooking-details" open>'));
   check('layout: the Wallet Mirror section precedes the Habit report section',
@@ -2861,6 +2869,46 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   const mobileCssIdx = stylesCss.indexOf('@media (max-width: 860px)');
   check('anchors: the wrapped (mobile) header gets a taller anchor offset to match',
     mobileCssIdx !== -1 && stylesCss.slice(mobileCssIdx).includes('.feature, .desk, .solana-section { scroll-margin-top: 11rem; }'));
+
+  // ---- Privacy & Terms route (the real server, not the static file) ----
+  {
+    const http = require('http');
+    const { spawn } = require('child_process');
+    const freePort = await new Promise((resolve, reject) => {
+      const probe = http.createServer();
+      probe.once('error', reject);
+      probe.listen(0, '127.0.0.1', () => {
+        const port = probe.address().port;
+        probe.close(() => resolve(port));
+      });
+    });
+    const child = spawn(process.execPath, ['server.js'], {
+      cwd: path.join(__dirname, '..'),
+      env: { ...process.env, PORT: String(freePort), COINGECKO_API_KEY: '', HELIUS_API_KEY: '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('legal route: server did not start')), 5000);
+        child.stdout.on('data', (chunk) => {
+          if (String(chunk).includes('listening on port')) { clearTimeout(timer); resolve(); }
+        });
+        child.once('error', reject);
+        child.once('exit', (code) => reject(new Error(`legal route: server exited early (${code})`)));
+      });
+      const legalRes = await fetch(`http://127.0.0.1:${freePort}/legal`);
+      const legalText = await legalRes.text();
+      check('legal route: /legal serves the Privacy & Terms page over HTTP',
+        legalRes.status === 200 && legalRes.headers.get('content-type').includes('text/html') &&
+        legalText.includes('<title>Privacy &amp; Terms — UvU Trades</title>'));
+      const homeRes = await fetch(`http://127.0.0.1:${freePort}/`);
+      const homeText = await homeRes.text();
+      check('legal route: the served desk footer resolves its link target in the same server',
+        homeRes.status === 200 && homeText.includes('<a href="/legal">Privacy &amp; Terms</a>'));
+    } finally {
+      child.kill('SIGTERM');
+    }
+  }
 
   console.log(`\nAll ${passed} checks passed.`);
 })().catch((err) => { console.error(err.message || err); process.exit(1); });

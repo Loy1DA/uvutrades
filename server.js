@@ -738,6 +738,8 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (url.pathname === '/legal') return serveStatic(req, res, '/legal.html');
+
   return serveStatic(req, res, url.pathname);
 });
 
