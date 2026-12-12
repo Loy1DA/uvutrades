@@ -312,6 +312,15 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
     check('geckoterminal: candles are cached (no second fetch inside 30 min)', again === candles && calls === callsBefore);
     const dead = await feeds.geckoTerminalCandles(BONK, { fetchImpl: router([['api.geckoterminal.com', () => { throw new Error('down'); }]]) });
     check('geckoterminal: an unreachable API yields null candles, never a fabricated series', dead === null);
+    // A failure is cached only briefly (rate-limit politeness), never
+    // for the full success TTL: a second call inside the negative
+    // window makes no new request, and once the caches are reset the
+    // retry reaches the API again.
+    let failCalls = 0;
+    const failFetch = router([['api.geckoterminal.com', () => { failCalls++; throw new Error('down'); }]]);
+    await feeds.geckoTerminalCandles(JUP, { fetchImpl: failFetch });
+    await feeds.geckoTerminalCandles(JUP, { fetchImpl: failFetch });
+    check('geckoterminal: failures are negatively cached (no refetch inside the short window)', failCalls === 1);
   }
 
   // ---------- pre-submission upgrade: fallback ranges prefer GT hourly ----------

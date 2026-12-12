@@ -349,12 +349,13 @@ async function fetchSolanaStatus(endpoints, { fetchImpl = globalThis.fetch, time
 // where it is only the quote would price the other side instead).
 const GT_POOL_CACHE_MS = 24 * 3600_000;
 const GT_CANDLE_CACHE_MS = 30 * 60_000;
+const GT_NEGATIVE_CACHE_MS = 5 * 60_000; // a failure is retried in minutes, never trusted for a day
 const gtPoolCache = new Map();   // mint → { at, pool: address|null }
 const gtCandleCache = new Map(); // mint → { at, candles: [...]|null }
 
 async function gtTopPool(mint, { fetchImpl = globalThis.fetch, base = GT_BASE } = {}) {
   const hit = gtPoolCache.get(mint);
-  if (hit && Date.now() - hit.at < GT_POOL_CACHE_MS) return hit.pool;
+  if (hit && Date.now() - hit.at < (hit.pool ? GT_POOL_CACHE_MS : GT_NEGATIVE_CACHE_MS)) return hit.pool;
   let pool = null;
   try {
     const j = await fetchJson(fetchImpl, `${base}/networks/solana/tokens/${mint}/pools`);
@@ -380,7 +381,7 @@ async function gtTopPool(mint, { fetchImpl = globalThis.fetch, base = GT_BASE } 
  */
 async function geckoTerminalCandles(mint, { fetchImpl = globalThis.fetch, base = GT_BASE, hours = 168 } = {}) {
   const hit = gtCandleCache.get(mint);
-  if (hit && Date.now() - hit.at < GT_CANDLE_CACHE_MS) return hit.candles;
+  if (hit && Date.now() - hit.at < (hit.candles ? GT_CANDLE_CACHE_MS : GT_NEGATIVE_CACHE_MS)) return hit.candles;
   let candles = null;
   try {
     const pool = await gtTopPool(mint, { fetchImpl, base });
@@ -492,7 +493,7 @@ async function mintAuthorities(mint, { endpoints, fetchImpl = globalThis.fetch }
  */
 async function rugcheckRisk(mint, { fetchImpl = globalThis.fetch, apiKey = '', endpoints = [] } = {}) {
   const hit = rugCache.get(mint);
-  if (hit && Date.now() - hit.at < RUG_CACHE_MS) return hit.risk;
+  if (hit && Date.now() - hit.at < (hit.risk ? RUG_CACHE_MS : GT_NEGATIVE_CACHE_MS)) return hit.risk;
   let summary = null;
   try { summary = await rugcheckSummary(mint, { fetchImpl, apiKey }); } catch { /* authorities may still answer */ }
   const auth = await mintAuthorities(mint, { endpoints, fetchImpl });
