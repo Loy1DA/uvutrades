@@ -90,12 +90,24 @@ function makeElement(id, registry) {
   return el;
 }
 
+// The saved form of the untouched $10,000 desk. A context built with
+// NO seed is a RETURNING visitor holding exactly that save: boot
+// loads it as-is and every flow below starts from the clean desk it
+// always started from. A FIRST-time visitor is a different scenario
+// since the first-visit preload shipped — virgin storage boots into
+// the sample — so those contexts pass an explicit {} and say so.
+const EMPTY_DESK_SAVE = JSON.stringify({
+  cash: 10_000, realized: 0, positions: [], log: [],
+  lastCloseByCoin: {}, lastFullCloseByCoin: {}, lastClose: null, lastTradeAt: 0,
+});
+
 function buildContext(seed, opts = {}) {
   const registry = new Map();
   const getEl = (id) => {
     if (!registry.has(id)) registry.set(id, makeElement(id, registry));
     return registry.get(id);
   };
+  if (seed === undefined) seed = { 'uvutrades.v1': EMPTY_DESK_SAVE };
   const storage = new Map(Object.entries(seed || {}));
 
   let payload = { stubbed: false, source: 'test', fetchedAt: new Date().toISOString(), markets: [] };
@@ -2236,6 +2248,79 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   tCorrupt.getEl('sample-exit-btn')._handlers.click();
   check('sample: exiting with no readable snapshot lands on a fresh account, never the sample',
     tCorrupt.run('state.sample') !== true && tCorrupt.run('state.cash') === 10_000 && tCorrupt.run('state.log.length') === 0);
+
+  // ---- first-visit preload: virgin storage boots INTO the sample ----
+  // Eric's ruling (2026-12-12): a first-time visitor lands on the
+  // filled report the preview shows, not the honest empty desk. The
+  // preload is the manual load done for them — the fresh desk is
+  // snapshotted first, the exit restores it exactly, and the restored
+  // save means no later visit ever preloads again. These contexts
+  // pass an explicit {}: nothing saved anywhere, a true first visit.
+  const tFirst = buildContext({});
+  const runF = tFirst.run, gF = tFirst.getEl;
+  await tick();
+  check('preload: a first-time visitor boots straight into the sample',
+    runF('state.sample') === true && runF('state.log.length') === 41 &&
+    runF("state.log.filter((e) => e.type === 'open').length") === 24 &&
+    runF("state.log.filter((e) => e.type === 'close').length") === 17);
+  check('preload: the hero starts filled with the report the live engine computes',
+    gF('hero-score-num').textContent === String(runF('habitReport().score.value')) &&
+    gF('hero-score-num').textContent !== '—' &&
+    gF('hero-flag-chips').innerHTML !== '' && gF('hero-credit-chips').innerHTML !== '' &&
+    !gF('hero-callout').classList.contains('hidden'));
+  check('preload: the sample is badged as the sample, and the exit door is showing',
+    gF('sample-note').textContent.includes('Sample history loaded') &&
+    !gF('sample-note').classList.contains('hidden') &&
+    !gF('sample-exit-btn').classList.contains('hidden'));
+  check('preload: the desk shows the sample positions (seven still open)',
+    runF('state.positions.length') === 7);
+  check('preload: the fresh desk was snapshotted before the sample took over',
+    JSON.parse(runF("localStorage.getItem('uvutrades.v1.desk-backup')")).cash === 10_000 &&
+    JSON.parse(runF("localStorage.getItem('uvutrades.v1.desk-backup')")).log.length === 0);
+  check('preload: the sample session is what got saved',
+    runF("localStorage.getItem('uvutrades.v1')").includes('"sample":true'));
+  // A trade made inside the preloaded sample belongs to the sample
+  // session — it is thrown away on exit with the rest of the sample.
+  tFirst.setPayload({ stubbed: false, source: 'test', fetchedAt: new Date().toISOString(), markets: [coin('test-token', 'Test Token', 'tst', 50, 1)] });
+  await runF('loadMarkets()');
+  runF("openTradeModal('test-token')");
+  gF('f-size').value = '100';
+  await gF('trade-form')._handlers.submit({ preventDefault() {} });
+  check('preload: a trade can be made inside the preloaded sample',
+    runF('state.log.length') === 42 && runF('state.positions.length') === 8);
+  // The Mirror never reads desk state: with no wallet present its
+  // answer is the same one it gives on any desk, sample or not.
+  await gF('mirror-run-btn')._handlers.click();
+  check('preload: the Mirror path answers normally while the sample is preloaded',
+    gF('mirror-status').innerHTML.includes('No Solana wallet detected'));
+  // Back to my desk: the pristine first-visit desk returns, the
+  // in-sample trade goes with the sample, and the snapshot is gone.
+  gF('sample-exit-btn')._handlers.click();
+  check('preload: exit lands on the clean empty desk the visitor started with',
+    runF('state.sample') !== true && runF('state.log.length') === 0 &&
+    runF('state.positions.length') === 0 && runF('state.cash') === 10_000 &&
+    runF("localStorage.getItem('uvutrades.v1.desk-backup')") === null &&
+    !runF("localStorage.getItem('uvutrades.v1')").includes('"sample":true') &&
+    gF('sample-note').classList.contains('hidden') &&
+    gF('hero-score-num').textContent === '—');
+  // The exit wrote the desk back to storage, so the next visit is a
+  // returning one: reboot on the post-exit storage and the preload
+  // must not fire again — the empty desk, not the sample, is home.
+  const afterExitSave = runF("localStorage.getItem('uvutrades.v1')");
+  const tBack = buildContext({ 'uvutrades.v1': afterExitSave });
+  check('preload: a visitor who exited the sample never sees the preload again',
+    tBack.run('state.sample') !== true && tBack.run('state.log.length') === 0 &&
+    tBack.run('state.cash') === 10_000 &&
+    tBack.getEl('hero-score-num').textContent === '—' &&
+    tBack.run("localStorage.getItem('uvutrades.v1.desk-backup')") === null);
+  // And a returning visitor with a desk of their own is untouched by
+  // the whole mechanism: no sample, no snapshot, their numbers as-is.
+  const tOwn = buildContext({ 'uvutrades.v1': deskSave });
+  check('preload: a returning visitor with their own desk boots into it, sample nowhere in sight',
+    tOwn.run('state.sample') !== true && tOwn.run('state.cash') === 8200 &&
+    tOwn.run('state.log.length') === 3 &&
+    tOwn.run("localStorage.getItem('uvutrades.v1.desk-backup')") === null &&
+    tOwn.getEl('sample-note').classList.contains('hidden'));
 
   // ---- share cards + What's Cooking default state (static page) ----
   const pageHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');

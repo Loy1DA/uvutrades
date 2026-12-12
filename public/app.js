@@ -3171,6 +3171,35 @@ function exitSample() {
   renderAccount(); renderPositions(); renderLog();
 }
 
+// ---------------- first-visit sample preload ----------------
+// A first-time visitor — no saved desk at all for the account this
+// browser booted into — lands IN the sample instead of on an empty
+// desk: the hero card and the Habit Report start filled, exactly as
+// the preview presents them, badged as the sample everywhere sample
+// mode already badges it. It is the manual sample load, done for
+// them: their fresh desk is snapshotted first, so Back to my desk
+// restores it exactly — and because the exit writes that desk back
+// to storage, no later visit ever preloads again. Any saved desk
+// (the visitor's own trades, or the restored post-exit one) makes
+// this a no-op: returning visitors are completely unaffected. A
+// failed build lands on the honest empty desk, just as a failed
+// manual load leaves the account exactly as it was. Runs once at
+// boot, for whichever account the boot settled on (guest, or a
+// restored wallet session) — wallet connect/switch later in the
+// session behaves exactly as it always has.
+function preloadSampleForFirstVisit() {
+  let raw = null;
+  try { raw = localStorage.getItem(activeKey()); } catch { raw = null; }
+  if (raw !== null) return; // a saved desk exists — not a first visit
+  if (state.sample === true) return; // already in the sample (defensive)
+  let built = null;
+  try { built = buildSampleHistory(); } catch { built = null; }
+  if (!built) return;
+  snapshotDesk();
+  state = built;
+  save('reset');
+}
+
 // A desk snapshot only means something while the sample is loaded.
 // When an account loads WITHOUT the sample — or its snapshot cannot
 // be read back — the snapshot is stale and is dropped. The loaded
@@ -3782,6 +3811,7 @@ try {
     walletBtn.textContent = 'Disconnect wallet';
   }
 } catch { /* storage unavailable — boot as guest */ }
+preloadSampleForFirstVisit();
 reconcileDeskBackup();
 loadMarkets();
 loadCooking();
