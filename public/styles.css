@@ -139,6 +139,17 @@ table { width: 100%; border-collapse: collapse; font-size: .92rem; }
 th, td { padding: .45rem .5rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
 th:nth-child(2), td:nth-child(2) { text-align: left; }
 .spark { display: block; margin-left: auto; }
+/* Screener fit: the full table must fit its card at desktop widths —
+   tighter cells and type, a smaller sparkline, and a stablecoin note
+   that wraps onto two lines instead of pushing the Risk, sparkline and
+   Action columns off the card's edge. Scoped to the screener table;
+   the positions table keeps the shared defaults. */
+#screener-table { font-size: .86rem; }
+#screener-table th, #screener-table td { padding: .45rem .32rem; }
+#screener-table .stable-note { display: inline-block; white-space: normal; max-width: 9.5rem; line-height: 1.35; }
+/* Habit Report: keep the intro column in view while the report card
+   scrolls (the feature grid already uses align-items: start). */
+#report .feature-copy { position: sticky; top: 1.25rem; }
 #log-mix { margin: 0 0 .4rem; min-height: 1em; }
 #log-patterns { margin: 0 0 .6rem; min-height: 1em; color: var(--flag); font-size: .88rem; }
 #log-patterns:empty { margin: 0; min-height: 0; }

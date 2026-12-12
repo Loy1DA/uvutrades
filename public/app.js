@@ -993,7 +993,7 @@ function sparklineSvg(coin) {
     ? coin.sparkline_in_7d.price.filter((n) => typeof n === 'number' && isFinite(n))
     : [];
   if (raw.length < 2) return '<span class="muted">—</span>';
-  const MAX_POINTS = 40, W = 96, H = 28, PAD = 2;
+  const MAX_POINTS = 40, W = 64, H = 20, PAD = 2;
   const step = Math.ceil(raw.length / MAX_POINTS);
   const pts = [];
   for (let i = 0; i < raw.length; i += step) pts.push(raw[i]);
@@ -1063,7 +1063,7 @@ function renderScreener() {
       <td>${riskBadge(c)}</td>
       <td>${sparklineSvg(c)}</td>
       <td>${isStablecoin(c)
-        ? '<span class="muted small">Stablecoin — pegged to $1, nothing to trade</span>'
+        ? '<span class="muted small stable-note">Stablecoin — pegged to $1, nothing to trade</span>'
         : `<button class="btn btn-small" data-trade="${esc(c.id)}" ${marketsStubbed ? 'disabled title="Stub data — trading disabled"' : ''}>Paper buy</button>`}</td>
     </tr>`).join('');
   body.querySelectorAll('[data-trade]').forEach((btn) =>
@@ -1328,10 +1328,10 @@ function dispositionPattern(entries = state.log) {
   return null;
 }
 
-function dispositionSentence(entries = state.log) {
+function dispositionSentence(entries = state.log, scope) {
   const d = dispositionPattern(entries);
   if (!d) return null;
-  return `Pattern noticed: you cut winners much faster than you let losers run — average win held ${fmtHold(d.avgWin)}, average loss held ${fmtHold(d.avgLoss)}. That's the disposition effect.`;
+  return `Pattern noticed: you cut winners much faster than you let losers run — average win held ${fmtHold(d.avgWin)}, average loss held ${fmtHold(d.avgLoss)}. That's the disposition effect.${scope ? ` ${scope}` : ''}`;
 }
 
 // Behavior pattern (aggregate): the tilt window — a burst of new trades
@@ -1351,10 +1351,10 @@ function tiltPattern(entries = state.log) {
   return worst;
 }
 
-function tiltSentence(entries = state.log) {
+function tiltSentence(entries = state.log, scope) {
   const w = tiltPattern(entries);
   if (!w) return null;
-  return `Pattern noticed: a tilt window — ${w.count} trades within 30 minutes of a losing close (${new Date(w.closeTs).toLocaleString()}). After a loss, the next half hour is where accounts leak.`;
+  return `Pattern noticed: a tilt window — ${w.count} trades within 30 minutes of a losing close (${new Date(w.closeTs).toLocaleString()}). After a loss, the next half hour is where accounts leak.${scope ? ` ${scope}` : ''}`;
 }
 
 // Behavior pattern (aggregate): martingale escalation — after losing
@@ -1401,10 +1401,10 @@ function martingalePattern(entries = state.log) {
   return best;
 }
 
-function martingaleSentence(entries = state.log) {
+function martingaleSentence(entries = state.log, scope) {
   const m = martingalePattern(entries);
   if (!m) return null;
-  return `Pattern noticed: martingale escalation — after losses, your trade size kept climbing (${m.sizes.map((s) => fmtUsd(s, 2)).join(' → ')}). Raising the bet doesn't raise the odds.`;
+  return `Pattern noticed: martingale escalation — after losses, your trade size kept climbing (${m.sizes.map((s) => fmtUsd(s, 2)).join(' → ')}). Raising the bet doesn't raise the odds.${scope ? ` ${scope}` : ''}`;
 }
 
 // Behavior pattern (aggregate): the pace break — a burst of trading far
@@ -1437,16 +1437,17 @@ function pacePattern(entries = state.log) {
   return worst;
 }
 
-function paceSentence(entries = state.log) {
+function paceSentence(entries = state.log, scope) {
   const p = pacePattern(entries);
   if (!p) return null;
-  return `Pattern noticed: a pace break — ${p.count} trades in ${p.spanMin} minutes, when your usual pace is one trade every ${fmtHold(p.medianGapMs)}. Speed is a decision too.`;
+  return `Pattern noticed: a pace break — ${p.count} trades in ${p.spanMin} minutes, when your usual pace is one trade every ${fmtHold(p.medianGapMs)}. Speed is a decision too.${scope ? ` ${scope}` : ''}`;
 }
 
 function renderPatterns() {
   const el = document.getElementById('log-patterns');
   if (!el) return;
-  const sentences = [dispositionSentence(), tiltSentence(), martingaleSentence(), paceSentence()].filter(Boolean);
+  const scope = '(Measured over all your trades.)';
+  const sentences = [dispositionSentence(state.log, scope), tiltSentence(state.log, scope), martingaleSentence(state.log, scope), paceSentence(state.log, scope)].filter(Boolean);
   el.innerHTML = sentences.map(esc).join('<br>');
 }
 
@@ -1465,7 +1466,7 @@ function renderLog() {
         <span><strong>${e.type === 'open' ? 'OPEN' : 'CLOSE'} ${esc(e.symbol.toUpperCase())}</strong>
         ${(e.flags || []).map((f) => `<span class="flag" title="${esc(f)}">${esc(f.split(' — ')[0].replace(/^⚑\s*/, ''))}</span>`).join('')}</span>
         <span class="muted">${new Date(e.ts).toLocaleString()} · ${fmtUsd(e.sizeUsd, 2)} @ ${fmtPrice(e.price)}
-        ${e.type === 'close' ? ` · P&amp;L <span class="${e.pnl > 0 ? 'pos' : e.pnl < 0 ? 'neg' : 'muted'}">${fmtUsd(e.pnl)}</span>${e.sellPct && e.sellPct < 100 ? ` · sold ${e.sellPct}%` : ''}` : ''}${e.slot ? ` · Solana slot reading ${Number(e.slot).toLocaleString('en-US')}${e.slotCached ? ' (cached)' : ''}` : ''}${e.wallet ? ` · wallet ${esc(shortWallet(e.wallet))}` : ''}</span>
+        ${e.type === 'close' ? ` · P&amp;L&nbsp;<span class="${e.pnl > 0 ? 'pos' : e.pnl < 0 ? 'neg' : 'muted'}">${fmtUsd(e.pnl)}</span>${e.sellPct && e.sellPct < 100 ? ` · sold ${e.sellPct}%` : ''}` : ''}${e.slot ? ` · Solana slot reading ${Number(e.slot).toLocaleString('en-US')}${e.slotCached ? ' (cached)' : ''}` : ''}${e.wallet ? ` · wallet ${esc(shortWallet(e.wallet))}` : ''}</span>
       </div>
       <p><strong>Reason:</strong> ${esc(e.reason) || '—'}</p>
       <p><strong>Exit plan:</strong> ${esc(e.exitPlan) || '—'}</p>
@@ -1987,10 +1988,11 @@ function habitReport() {
   // window's patterns — the same ones the score deducted for.
   const windowOpens = opens.slice(-SCORE_WINDOW_OPENS);
   const windowEntries = sliceEntries(windowOpens);
-  const disposition = dispositionSentence(windowEntries);
-  const tilt = tiltSentence(windowEntries);
-  const martingale = martingaleSentence(windowEntries);
-  const pace = paceSentence(windowEntries);
+  const windowScope = `(Measured over your last ${windowOpens.length} opens — the score window.)`;
+  const disposition = dispositionSentence(windowEntries, windowScope);
+  const tilt = tiltSentence(windowEntries, windowScope);
+  const martingale = martingaleSentence(windowEntries, windowScope);
+  const pace = paceSentence(windowEntries, windowScope);
 
   // Habit Score: rolling, over the window only — a grade the trader can
   // always win back from where they stand. Deductions and credits both
@@ -2002,11 +2004,12 @@ function habitReport() {
   if (score) {
     score.windowOpens = windowOpens.length;
     if (careerEntries && score.careerDeductions.length) {
+      const careerScope = '(Measured over your earlier trades, before this window.)';
       const careerSentences = {
-        'Disposition effect': dispositionSentence(careerEntries),
-        'Tilt window': tiltSentence(careerEntries),
-        'Martingale escalation': martingaleSentence(careerEntries),
-        'Pace break': paceSentence(careerEntries),
+        'Disposition effect': dispositionSentence(careerEntries, careerScope),
+        'Tilt window': tiltSentence(careerEntries, careerScope),
+        'Martingale escalation': martingaleSentence(careerEntries, careerScope),
+        'Pace break': paceSentence(careerEntries, careerScope),
       };
       for (const d of score.careerDeductions) d.sentence = careerSentences[d.type] || null;
     }
@@ -2169,8 +2172,8 @@ function reportToText() {
   }
   lines.push(`Clean-trade streak: ${r.cleanStreak} (best ${r.bestStreak})`);
   lines.push(r.flagsTotal
-    ? `Habit flags: ${r.flagsTotal} (${r.flagsByType.map((f) => `${f.type}: ${f.count}`).join(', ')})`
-    : 'Habit flags: 0');
+    ? `Habit flags fired: ${r.flagsTotal} across all your trades (${r.flagsByType.map((f) => `${f.type}: ${f.count}`).join(', ')})`
+    : 'Habit flags fired: 0');
   if (r.mix) lines.push(r.mix);
   lines.push(`Came in with a plan (an exit plan, or "Following my plan") on ${r.plannedOpens} of ${r.trades} opens`);
   if (r.reasonSplit.length) {
@@ -2209,9 +2212,9 @@ function renderReport() {
     return;
   }
   const flagsLine = r.flagsTotal
-    ? `Habit flags: <strong>${r.flagsTotal}</strong> — ` +
+    ? `Habit flags fired: <strong>${r.flagsTotal}</strong> across all your trades — ` +
       r.flagsByType.map((f) => `${esc(f.type)} ×${f.count}`).join(' · ')
-    : 'Habit flags: <strong>0</strong> — nothing flagged yet.';
+    : 'Habit flags fired: <strong>0</strong> — nothing flagged yet.';
   const scoreHtml = r.score == null
     ? '<p>Habit score: not enough trades yet (3 minimum)</p>'
     : `<div class="report-score"><span class="label">Habit score</span><strong class="score-big">${r.score.value}</strong><span class="muted"> / 100</span></div>` +

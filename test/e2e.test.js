@@ -600,6 +600,8 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     g4('log-patterns').textContent.includes('Pattern noticed') && g4('log-patterns').textContent.includes('disposition effect'));
   check('pattern line quotes both average holds',
     g4('log-patterns').textContent.includes('average win held 15 min') && g4('log-patterns').textContent.includes('average loss held 5.5 h'));
+  check('log pattern line states its scope (all trades — a different scope from the report window)',
+    g4('log-patterns').textContent.includes('Measured over all your trades.'));
 
   // ---- 7d sparklines + colspan 10 + habit report (fresh account) ----
   const t5 = buildContext();
@@ -626,6 +628,8 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   // (a) sparkline renders as inline SVG; missing data degrades to a dash
   check('screener renders an SVG sparkline when data is present',
     g5('screener-body').innerHTML.includes('<svg') && g5('screener-body').innerHTML.includes('<polyline'));
+  check('sparkline renders at the compact 64px width (screener table fit)',
+    g5('screener-body').innerHTML.includes('width="64"'));
   check('rising week draws in the green of the pos palette', g5('screener-body').innerHTML.includes('#14f195'));
   check('token without sparkline data renders a dash, no crash',
     g5('screener-body').innerHTML.includes('Calm') && g5('screener-body').innerHTML.includes('—'));
@@ -747,6 +751,13 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     g6('habit-report').innerHTML.includes('Pattern noticed') && g6('habit-report').innerHTML.includes('disposition effect'));
   check('report text carries the disposition sentence',
     run6('reportToText()').includes('average win held 15 min'));
+  check('report disposition sentence states its scope (the score window, not all trades)',
+    (run6('habitReport().disposition') || '').includes('score window'));
+  check('report flags line counts fired flags and says so (not flag types)',
+    g6('habit-report').innerHTML.includes('Habit flags fired') &&
+    run6('reportToText()').includes('across all your trades'));
+  check('decision log keeps a non-breaking space after P&L (never renders "P&L$…")',
+    g6('log-list').innerHTML.includes('P&amp;L&nbsp;'));
 
   // ---- full habit engine: new per-trade flags (fresh account) ----
   const t7 = buildContext();
@@ -1340,6 +1351,8 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   const submit14 = () => g14('trade-form')._handlers.submit({ preventDefault() {} });
   check('stablecoin row carries no Paper buy button',
     !g14('screener-body').innerHTML.includes('data-trade="tether"') && g14('screener-body').innerHTML.includes('Stablecoin'));
+  check('stablecoin note carries the wrapping class so it cannot push the table wide',
+    g14('screener-body').innerHTML.includes('stable-note'));
   run14("openTradeModal('tether')");
   check('stablecoin cannot be opened for trading',
     g14('f-coin-id').value !== 'tether' && !g14('trade-title').textContent.includes('Tether'));
@@ -2371,7 +2384,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('Born on Solana..') && pageHtml.includes('Built for those who live there too') &&
     pageHtml.includes('See what your last 90 days say about you'));
   check('layout: the proof strip is the preview four-stat row (flags · patterns · score · $0)',
-    pageHtml.includes('<strong>11</strong><span>habit flags') &&
+    pageHtml.includes('<strong>11</strong><span>habit flag types') &&
     pageHtml.includes('<strong>4</strong><span>whole-history patterns') &&
     pageHtml.includes('<strong>100</strong><span>the Habit Score, out of 100 over your last 20 opens') &&
     pageHtml.includes('<strong>$0</strong><span>at risk'));
@@ -2392,6 +2405,14 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('Extreme Fear') && pageHtml.includes('Extreme Greed'));
   check('layout: the old one-line mood readout is gone from the desk — the section supersedes it',
     !pageHtml.includes('id="market-mood"'));
+  const stylesCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'), 'utf8');
+  check('layout: the screener-fit rules ship in the stylesheet (tight cells, wrapping stablecoin note)',
+    stylesCss.includes('#screener-table th, #screener-table td') &&
+    stylesCss.includes('#screener-table .stable-note') && stylesCss.includes('white-space: normal'));
+  check('layout: the Habit Report intro column is sticky in the stylesheet',
+    stylesCss.includes('#report .feature-copy') && stylesCss.includes('position: sticky'));
+  check('layout: the desk account stat is labelled as fired flags, matching the report',
+    pageHtml.includes('>Habit flags fired</span>'));
   check('layout: What\'s Cooking wears the blue label, the specials headline and the herd-flag intro',
     pageHtml.includes('kicker kicker-blue') &&
     pageHtml.includes("Tonight's specials:") && pageHtml.includes('what the crowd is hungry for.') &&
