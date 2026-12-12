@@ -2,9 +2,14 @@
 /**
  * TE-2 — paging, window, cap, failures (spec §4 P1/P2, §10, §11.5).
  *
- * Window: fixed MIRROR_WINDOW_DAYS ending at `now`, from/to sent together.
- * Follows meta.next_cursor unchanged until null or MIRROR_MAX_ROWS.
- * Stops on any failure (401/403/429/5xx/timeout); keeps fetched rows.
+ * Window: fixed MIRROR_WINDOW_DAYS ending at `now`. CoinGecko rejects a
+ * from/to span over 30 days (TE-1 measurements: HTTP 400), so the window
+ * is walked in chunks of at most MIRROR_API_MAX_WINDOW_DAYS, newest chunk
+ * first, each chunk paged by meta.next_cursor exactly as before. Chunks
+ * share a boundary second, so rows are deduped by id across the walk —
+ * a trade on a chunk seam is kept once. From/to are sent together on
+ * every request. The walk stops at MIRROR_MAX_ROWS (the newest rows win)
+ * or on any failure (401/403/429/5xx/timeout); it keeps fetched rows.
  * No automatic retry (ENGINEER.MIRROR_RETRY_LIMIT = 0).
  * Returns { state: 'READY'|'PARTIAL'|'ERROR'|'ABORTED', rows (newest first,
  * exactly as received, cut to the cap), pages, rowCount, window,
@@ -26,6 +31,7 @@ async function fetchWindow(client, address, {
   windowDays = LOCKED.MIRROR_WINDOW_DAYS,
   maxRows = LOCKED.MIRROR_MAX_ROWS,
   perPage = ENGINEER.MIRROR_PER_PAGE,
+  chunkDays = ENGINEER.MIRROR_API_MAX_WINDOW_DAYS,
   includeAnomalous = OPEN.MIRROR_REQUEST_ANOMALOUS,
   signal,
   onProgress,
@@ -33,10 +39,16 @@ async function fetchWindow(client, address, {
   const to = Math.floor(now / 1000);
   const from = to - windowDays * 86400;
   const window = { from: new Date(from * 1000).toISOString(), to: new Date(to * 1000).toISOString() };
-  const maxPages = Math.ceil(maxRows / perPage) + 1; // hard stop even if upstream misbehaves
+  // API-legal chunks covering [from, to], newest first.
+  const chunks = [];
+  for (let end = to; end > from;) {
+    const start = Math.max(from, end - chunkDays * 86400);
+    chunks.push({ from: start, to: end });
+    end = start;
+  }
+  const maxPages = chunks.length * (Math.ceil(maxRows / perPage) + 3); // hard stop even if upstream misbehaves (short pages and seam repeats included); repeated cursors stop the walk sooner
   const rows = [];
-  const seenCursors = new Set();
-  let cursor = null;
+  const seenIds = new Set();
   let pages = 0;
 
   const range = () => (rows.length
@@ -50,37 +62,47 @@ async function fetchWindow(client, address, {
     ? done('PARTIAL', { reasonCode: REASON.PAGE_FAILED, error: err.toJSON(), boundaryTx: boundary() })
     : done('ERROR', { error: err.toJSON() }));
 
-  for (;;) {
-    if (signal && signal.aborted) return aborted();
-    let page;
-    try {
-      page = await client.fetchTradesPage(address, { from, to, perPage, cursor, includeAnomalous, signal });
-    } catch (err) {
+  for (let ci = 0; ci < chunks.length; ci++) {
+    let cursor = null;
+    const seenCursors = new Set(); // cursors are only valid inside their own chunk's window
+    for (;;) {
       if (signal && signal.aborted) return aborted();
-      if (err instanceof MirrorError) return stopWith(err);
-      throw err;
-    }
-    pages += 1;
-    rows.push(...page.rows);
-    if (onProgress) onProgress({ pages, rows: Math.min(rows.length, maxRows) });
+      let page;
+      try {
+        page = await client.fetchTradesPage(address, { from: chunks[ci].from, to: chunks[ci].to, perPage, cursor, includeAnomalous, signal });
+      } catch (err) {
+        if (signal && signal.aborted) return aborted();
+        if (err instanceof MirrorError) return stopWith(err);
+        throw err;
+      }
+      pages += 1;
+      let overflow = false;
+      let added = 0;
+      for (const r of page.rows) {
+        const id = r && typeof r.id === 'string' && r.id ? r.id : null;
+        if (id !== null) {
+          if (seenIds.has(id)) continue; // chunk-seam repeat: kept once
+          seenIds.add(id);
+        }
+        if (rows.length >= maxRows) { overflow = true; break; } // one row past the cap ⇒ the cap cut history
+        rows.push(r);
+        added += 1;
+      }
+      if (onProgress) onProgress({ pages, rows: Math.min(rows.length, maxRows) });
 
-    if (rows.length >= maxRows) {
-      const capped = page.nextCursor != null || rows.length > maxRows;
-      rows.length = Math.min(rows.length, maxRows); // newest first ⇒ keep the newest N
-      if (capped) {
+      if (overflow || (rows.length >= maxRows && page.nextCursor != null && added > 0)) {
         const r = range();
         return done('PARTIAL', { reasonCode: REASON.CAP_REACHED, cap: { maxRows, from: r.from, to: r.to }, boundaryTx: boundary() });
       }
+      if (page.nextCursor == null) break; // chunk exhausted → walk the next older chunk (at the cap exactly, an older row there still trips the overflow above; none anywhere ⇒ READY)
+      if (seenCursors.has(page.nextCursor) || pages >= maxPages) {
+        return stopWith(new MirrorError('UPSTREAM_ERROR', 'CoinGecko paging did not end'));
+      }
+      seenCursors.add(page.nextCursor);
+      cursor = page.nextCursor; // passed back unchanged
     }
-    if (page.nextCursor == null) {
-      return rows.length ? done('READY') : done('READY', { reasonCode: REASON.WALLET_EMPTY, reasonText: STATES.WALLET_EMPTY });
-    }
-    if (seenCursors.has(page.nextCursor) || pages >= maxPages) {
-      return stopWith(new MirrorError('UPSTREAM_ERROR', 'CoinGecko paging did not end'));
-    }
-    seenCursors.add(page.nextCursor);
-    cursor = page.nextCursor; // passed back unchanged
   }
+  return rows.length ? done('READY') : done('READY', { reasonCode: REASON.WALLET_EMPTY, reasonText: STATES.WALLET_EMPTY });
 }
 
 module.exports = { fetchWindow };

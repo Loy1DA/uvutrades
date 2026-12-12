@@ -17,7 +17,7 @@ None of the tests use the network or the key. The live data is frozen in `test/f
 | MIRROR_HOP_SIDE_MODE | cashlike-end | C-1 (Eric, 11:41 PM) |
 | MIRROR_REQUEST_ANOMALOUS / EXCLUDE_ANOMALOUS | true / true | C-2 (Eric, 11:41 PM). A live call on 4 Dec confirmed `include_anomalous=true` is accepted (200). |
 | MIRROR_CASHLIKE_MINTS | WSOL, USDC, USDT | C-3 (Eric, 11:41 PM) |
-| MAX_ROWS / WINDOW_DAYS | 2000 / 7 | spec §3; C-5 |
+| MAX_ROWS / WINDOW_DAYS | 300 / 90 | spec §3; C-5; window and cap superseded by Eric's ruling 2026-12-12 (was 2000 / 7) |
 | CHALLENGE_TTL / PROOF_TTL | 300 s / 86400 s | spec v1.1 |
 | REFRESH_MODE / CACHE_SECONDS | manual / 300 | spec v1.1 |
 | COST_BASIS / PREWINDOW / FEES | paper-desk / skip / none | WQ-02, WQ-03, WQ-06 |

@@ -207,6 +207,17 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
       r.credits[0].receipts.every((x) => typeof x.sizeUsd === 'number' && typeof x.typicalUsd === 'number' && x.side === 'buy') &&
       !JSON.stringify(r.credits).includes('points'));
     check('WQ-10: no score, deductions or You vs You anywhere in the Mirror output', !('score' in r) && !('uvu' in r) && !/"score"|"deductions"|"uvu"/i.test(JSON.stringify({ ...g, report: { ...r, notRun: [] } })));
+    // Realized P&L (Eric, 2026-12-12): shown beside the habit costs as
+    // context, never scored. The figure counts closes paired with buys
+    // inside the window only — the same pairing the cost math lives by.
+    const swap = (id, ts, side, qty, usd, priceUsd) => ({ id, ts, side, mint: 'Mint1111111111111111111111111111111111111111', mintShort: 'Mint…1111', qty, usd, priceUsd });
+    const win = analyse([swap('b1', 1000, 'buy', '10', '1000', '100'), swap('s1', 2000, 'sell', '10', '1200', '120')]);
+    check('pnl: a known window — buy 10 @ 100, sell 10 @ 120 → realized P&L is exactly 200, labelled "before fees"', win.report.realized.usd === '200' && win.report.closed === 1 && win.report.realized.label === 'before fees');
+    const orphan = analyse([swap('s0', 500, 'sell', '10', '1200', '120'), swap('b1', 1000, 'buy', '10', '1000', '100'), swap('s1', 2000, 'sell', '10', '1200', '120')]);
+    check('pnl: a sell whose buy predates the window is excluded from the figure (no cost basis in the data); the paired close still counts in full', orphan.report.realized.usd === '200' && orphan.skipped.sellsNoBuy === 1 && orphan.report.closed === 1);
+    const loss = analyse([swap('b1', 1000, 'buy', '10', '1000', '100'), swap('s1', 2000, 'sell', '10', '800', '80')]);
+    check('pnl: a losing wallet — buy 10 @ 100, sell 10 @ 80 → realized P&L is exactly -200 (a negative figure, rendered with its sign)', loss.report.realized.usd === '-200' && loss.report.losses === 1);
+    check('pnl (golden): the golden wallet\'s realized P&L is the exact figure the engine computes for its window (2 W / 2 L closes, all paired in-window)', r.realized.usd === '3.44453049322309287774971502517202676231881486114210124034732835972011267424');
     let called = 0;
     const realScoreFor = pe.get('scoreFor');
     pe.withState({ log: [] }, () => {}, { scoreFor: (...a) => { called += 1; return realScoreFor(...a); } });
@@ -286,13 +297,13 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     const n1 = calls.length;
     now += 299 * 1000;
     const r2 = await svc.get(A);
-    check('cache: two calls inside 300 s make one page-walk (spy)', n1 === 2 && calls.length === 2 && r1.meta.cached === false && r2.meta.cached === true);
+    check('cache: two calls inside 300 s make one page-walk (spy) — a walk is 6 calls since the 90-day window is read in three 30-day chunks (GOLDEN page + its empty page 2, per chunk)', n1 === 6 && calls.length === 6 && r1.meta.cached === false && r2.meta.cached === true);
     check('cache: a refresh inside the window returns the cached result with a named reason', /cached result from 299 s ago — refresh available in 1 s/.test(r2.meta.cacheReason));
     now += 1000;
     await svc.get(A);
-    check('cache: after 300 s a refresh re-walks the window', calls.length === 4);
+    check('cache: after 300 s a refresh re-walks the window', calls.length === 12);
     await svc.get(B);
-    check('cache: keyed by proven address — another address walks separately', calls.length === 6 && calls.slice(4).every((u) => u.includes(B)));
+    check('cache: keyed by proven address — another address walks separately', calls.length === 18 && calls.slice(12).every((u) => u.includes(B)));
     let release; gate = new Promise((r) => { release = r; });
     svc.clear(A); now += 1;
     const pA = svc.get(A); const pA2 = svc.get(A);
@@ -300,7 +311,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     const during = calls.length;
     release(); gate = null;
     const [x, y] = await Promise.all([pA, pA2]);
-    check('cache: a call while one is in flight joins it (one walk, same result)', JSON.stringify(x) === JSON.stringify(y) && calls.length === during + 1);
+    check('cache: a call while one is in flight joins it (one walk, same result)', JSON.stringify(x) === JSON.stringify(y) && calls.length === during + 5);
     release = null; gate = new Promise((r) => { release = r; });
     svc.clear(B);
     const pB = svc.get(B); await new Promise((r) => setImmediate(r));
@@ -390,7 +401,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     check('gate: a request carrying another address gets ONLY the proven wallet\'s data', data.status === 200 && calls.length > 0 && calls.every((u) => u.includes(A.address) && !u.includes(Other.address)));
     check('report: 200 exactly {analysis, meta}', Object.keys(data.json).sort().join() === 'analysis,meta');
     const again = await req('GET', ROUTES.report, { cookie: cookie2 });
-    check('report: a second call is served from the cache (no new CoinGecko call) with cached:true', again.status === 200 && again.json.meta.cached === true && again.json.meta.cacheAgeSeconds === 0 && again.json.meta.refreshAvailableInSeconds === 300 && calls.length === 2);
+    check('report: a second call is served from the cache (no new CoinGecko call) with cached:true', again.status === 200 && again.json.meta.cached === true && again.json.meta.cacheAgeSeconds === 0 && again.json.meta.refreshAvailableInSeconds === 300 && calls.length === 6);
     const gone = await req('GET', '/api/mirror/swaps', { cookie: cookie2 });
     check('/swaps is out of the contract → 404 BAD_REQUEST "Unknown Wallet Mirror route."', gone.status === 404 && gone.json.error.code === 'BAD_REQUEST' && gone.json.error.reason === 'Unknown Wallet Mirror route.' && ERR_SHAPE(gone.json));
     const wrongMethod = await req('POST', ROUTES.report, { body: {}, cookie: cookie2 });
@@ -438,7 +449,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     need('meta keys exactly', Object.keys(m).sort().join() === [...META_KEYS].sort().join());
     need('state', m.state === 'READY' || m.state === 'PARTIAL');
     need('reason shape', m.reason === null || (['WALLET_EMPTY', 'CAP_REACHED', 'PAGE_FAILED'].includes(m.reason.code) && Object.keys(m.reason).sort().join() === 'code,text'));
-    need('window', iso(m.window.from) && iso(m.window.to) && Date.parse(m.window.to) - Date.parse(m.window.from) === 7 * 86400000 && /\.\d{3}Z$/.test(m.window.from));
+    need('window', iso(m.window.from) && iso(m.window.to) && Date.parse(m.window.to) - Date.parse(m.window.from) === 90 * 86400000 && /\.\d{3}Z$/.test(m.window.from));
     need('range', m.range === null || (iso(m.range.from) && iso(m.range.to)));
     need('integers', [m.rowCount, m.pages, m.swapCount, ...Object.values(m.counts), ...Object.values(m.skipped).filter((v) => typeof v !== 'string')].every(isInt));
     need('counts keys', Object.keys(m.counts).sort().join() === 'buys,collapsedTx,hopRows,sells');
@@ -451,7 +462,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     const code = m.reason && m.reason.code;
     need('inv1 PARTIAL iff CAP_REACHED/PAGE_FAILED', (m.state === 'PARTIAL') === (code === 'CAP_REACHED' || code === 'PAGE_FAILED'));
     need('inv2 cap iff CAP_REACHED', (m.cap !== null) === (code === 'CAP_REACHED'));
-    if (code === 'CAP_REACHED') need('inv2 cap values', m.cap.maxRows === 2000 && m.rowCount === 2000 && m.cap.from === m.range.from && m.cap.to === m.range.to && Object.keys(m.cap).sort().join() === 'from,maxRows,to');
+    if (code === 'CAP_REACHED') need('inv2 cap values', m.cap.maxRows === 300 && m.rowCount === 300 && m.cap.from === m.range.from && m.cap.to === m.range.to && Object.keys(m.cap).sort().join() === 'from,maxRows,to');
     need('inv3 error iff PAGE_FAILED', (m.error !== null) === (code === 'PAGE_FAILED'));
     if (code === 'PAGE_FAILED') need('inv3 error shape', ['PLAN_UNAVAILABLE', 'RATE_LIMITED', 'UPSTREAM_ERROR'].includes(m.error.code) && typeof m.error.reason === 'string' && Object.keys(m.error).sort().join() === 'code,reason');
     if (code === 'WALLET_EMPTY') need('inv4 empty', m.state === 'READY' && m.rowCount === 0 && m.range === null && m.swapCount === 0 && m.reason.text === 'No trades in this window' && a.entries.length === 0 && a.costColumn && a.report);
@@ -528,35 +539,35 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     const emp = await createMirrorService({ client: stubClient([[]]), now: () => NOWC }).get(A);
     check('contract READY/WALLET_EMPTY: non-error, text "No trades in this window", analysis present with zero counts', JSON.stringify(contractProblems(emp)) === '[]' && emp.meta.reason.code === 'WALLET_EMPTY' && emp.meta.state === 'READY' && emp.analysis.report.trades === 0 && emp.analysis.report.winRate === null && emp.analysis.report.payoffRatio === null);
 
-    // PARTIAL / CAP_REACHED
-    const capClient = stubClient(PG(8));
+    // PARTIAL / CAP_REACHED (pages of 50 so the 300-row cap takes a few pages to reach)
+    const capClient = stubClient(PG(8, 50));
     const capSvc = createMirrorService({ client: capClient, now: () => NOWC });
     const cap = await capSvc.get(A);
-    check('contract PARTIAL/CAP_REACHED: shapes + invariants; exactly the newest 2000 rows; cap.from = oldest kept; text null (the FE builds the string)', JSON.stringify(contractProblems(cap)) === '[]' && cap.meta.state === 'PARTIAL' && cap.meta.reason.code === 'CAP_REACHED' && cap.meta.reason.text === null
-      && cap.meta.rowCount === 2000 && cap.meta.cap.from === stamp(1999) && cap.meta.cap.to === stamp(0) && capClient.calls.length === 7 && cap.meta.pages === 7);
+    check('contract PARTIAL/CAP_REACHED: shapes + invariants; exactly the newest 300 rows; cap.from = oldest kept; text null (the FE builds the string)', JSON.stringify(contractProblems(cap)) === '[]' && cap.meta.state === 'PARTIAL' && cap.meta.reason.code === 'CAP_REACHED' && cap.meta.reason.text === null
+      && cap.meta.rowCount === 300 && cap.meta.cap.from === stamp(299) && cap.meta.cap.to === stamp(0) && capClient.calls.length === 6 && cap.meta.pages === 6);
     {
-      // inv 7: the oldest kept row's tx continues into the cut (same tx_hash on rows 1999 and 2000): skipped and counted, never collapsed.
-      const pg = PG(8); pg[6][200].attributes.tx_hash = pg[6][199].attributes.tx_hash;
+      // inv 7: the oldest kept row's tx continues into the cut (same tx_hash on rows 299 and 300): skipped and counted, never collapsed.
+      const pg = PG(8, 50); pg[6][0].attributes.tx_hash = pg[5][49].attributes.tx_hash;
       const c = await createMirrorService({ client: stubClient(pg), now: () => NOWC }).get(A);
-      check('contract (§11.4 inv 7, C-5): CAP_REACHED skips the incomplete oldest-edge tx → skipped.capBoundaryTx 1, 1999 swaps', c.meta.skipped.capBoundaryTx === 1 && c.meta.swapCount === 1999 && cap.meta.skipped.capBoundaryTx === 1 && cap.meta.swapCount === 1999);
-      const pg2 = PG(4); pg2[1][299].attributes.tx_hash = pg2[2][0].attributes.tx_hash;
-      const f = await createMirrorService({ client: stubClient(pg2, { failAt: 3 }), now: () => NOWC }).get(A);
-      check('contract (§11.4 inv 7, C-8): PAGE_FAILED applies the same boundary skip under the same key', f.meta.reason.code === 'PAGE_FAILED' && f.meta.skipped.capBoundaryTx === 1 && f.meta.swapCount === 599);
+      check('contract (§11.4 inv 7, C-5): CAP_REACHED skips the incomplete oldest-edge tx → skipped.capBoundaryTx 1, 299 swaps', c.meta.skipped.capBoundaryTx === 1 && c.meta.swapCount === 299 && cap.meta.skipped.capBoundaryTx === 1 && cap.meta.swapCount === 299);
+      const pg2 = PG(3, 100); pg2[1][0].attributes.tx_hash = pg2[0][99].attributes.tx_hash;
+      const f = await createMirrorService({ client: stubClient(pg2, { failAt: 2 }), now: () => NOWC }).get(A);
+      check('contract (§11.4 inv 7, C-8): PAGE_FAILED applies the same boundary skip under the same key', f.meta.reason.code === 'PAGE_FAILED' && f.meta.skipped.capBoundaryTx === 1 && f.meta.swapCount === 99);
     }
-    check('contract: no server-built cap sentence anywhere in the body ("newest 2000" is the FE\'s, §11.9)', !/newest \d+/.test(JSON.stringify(cap)));
+    check('contract: no server-built cap sentence anywhere in the body ("newest 300" is the FE\'s, §11.9)', !/newest \d+/.test(JSON.stringify(cap)));
     const cap2 = await capSvc.get(A);
-    check('cache (WQ-24): CAP_REACHED IS cached 300 s (no new walk), shapes still valid with cached:true', cap2.meta.cached === true && capClient.calls.length === 7 && JSON.stringify(contractProblems(cap2)) === '[]' && cap2.meta.state === 'PARTIAL');
-    // exactly 2000 rows, no next page → READY
-    const exact = await createMirrorService({ client: stubClient(PG(2, 1000)), now: () => NOWC }).get(A);
-    check('contract: exactly 2000 rows with no further page is READY, not PARTIAL', exact.meta.state === 'READY' && exact.meta.rowCount === 2000 && exact.meta.cap === null && JSON.stringify(contractProblems(exact)) === '[]');
+    check('cache (WQ-24): CAP_REACHED IS cached 300 s (no new walk), shapes still valid with cached:true', cap2.meta.cached === true && capClient.calls.length === 6 && JSON.stringify(contractProblems(cap2)) === '[]' && cap2.meta.state === 'PARTIAL');
+    // exactly 300 rows, no next page → READY (the older chunks re-serve the same page; dedupe keeps the count at 300)
+    const exact = await createMirrorService({ client: stubClient(PG(1, 300)), now: () => NOWC }).get(A);
+    check('contract: exactly 300 rows with no further page is READY, not PARTIAL', exact.meta.state === 'READY' && exact.meta.rowCount === 300 && exact.meta.cap === null && JSON.stringify(contractProblems(exact)) === '[]');
 
     // PARTIAL / PAGE_FAILED
-    const pfClient = stubClient(PG(4), { failAt: 3 });
+    const pfClient = stubClient(PG(2, 100), { failAt: 2 });
     let nowF = NOWC;
     const pfSvc = createMirrorService({ client: pfClient, now: () => nowF });
     const pf = await pfSvc.get(A);
-    check('contract PARTIAL/PAGE_FAILED: pages 1–2 kept (600 rows), meta.error {RATE_LIMITED, reason}, cap null, text null', JSON.stringify(contractProblems(pf)) === '[]' && pf.meta.state === 'PARTIAL' && pf.meta.reason.code === 'PAGE_FAILED' && pf.meta.reason.text === null
-      && pf.meta.error.code === 'RATE_LIMITED' && /CoinGecko responded 429/.test(pf.meta.error.reason) && pf.meta.cap === null && pf.meta.rowCount === 600 && pf.meta.pages === 2 && pf.meta.range.from === stamp(599));
+    check('contract PARTIAL/PAGE_FAILED: page 1 kept (100 rows), meta.error {RATE_LIMITED, reason}, cap null, text null', JSON.stringify(contractProblems(pf)) === '[]' && pf.meta.state === 'PARTIAL' && pf.meta.reason.code === 'PAGE_FAILED' && pf.meta.reason.text === null
+      && pf.meta.error.code === 'RATE_LIMITED' && /CoinGecko responded 429/.test(pf.meta.error.reason) && pf.meta.cap === null && pf.meta.rowCount === 100 && pf.meta.pages === 1 && pf.meta.range.from === stamp(99));
     const tiltOk = (label, body) => {
       const t = body.analysis.report.patterns;
       const ok = !(typeof t.tilt === 'string' && t.tilt.includes('{time}')) || (t.tiltCloseTs != null && Number.isInteger(t.tiltCloseTs));
@@ -566,14 +577,14 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     tiltOk('WALLET_EMPTY', emp);
     tiltOk('CAP_REACHED', cap);
     tiltOk('PAGE_FAILED', pf);
-    tiltOk('exactly 2000 rows', exact);
+    tiltOk('exactly 300 rows', exact);
     const pf2 = await pfSvc.get(A);
-    check('cache (WQ-24 default): PAGE_FAILED is NOT cached — the next request walks again from page 1 (and here succeeds)', pf2.meta.cached === false && pf2.meta.state === 'READY' && pfClient.calls.length === 7 && pfClient.calls[3].cursor == null);
+    check('cache (WQ-24 default): PAGE_FAILED is NOT cached — the next request walks again from page 1 (and here succeeds)', pf2.meta.cached === false && pf2.meta.state === 'READY' && pfClient.calls.length === 8 && pfClient.calls[2].cursor == null);
     for (const code of ['PLAN_UNAVAILABLE', 'UPSTREAM_ERROR']) {
-      const r = await createMirrorService({ client: stubClient(PG(4), { failAt: 2, failCode: code }), now: () => NOWC }).get(A);
+      const r = await createMirrorService({ client: stubClient(PG(4, 100), { failAt: 2, failCode: code }), now: () => NOWC }).get(A);
       check(`contract PAGE_FAILED carries ${code} in meta.error`, r.meta.error.code === code && r.meta.state === 'PARTIAL' && JSON.stringify(contractProblems(r)) === '[]');
     }
-    const keepFailed = createMirrorService({ client: stubClient(PG(4), { failAt: 3 }), now: () => NOWC, cacheFailed: true });
+    const keepFailed = createMirrorService({ client: stubClient(PG(4, 100), { failAt: 3 }), now: () => NOWC, cacheFailed: true });
     await keepFailed.get(A); const kf = await keepFailed.get(A);
     check('switch MIRROR_CACHE_FAILED=true (§11.17 V-1) caches the PAGE_FAILED PARTIAL only', kf.meta.cached === true && kf.meta.reason.code === 'PAGE_FAILED');
     for (const code of ['RATE_LIMITED', 'PLAN_UNAVAILABLE', 'UPSTREAM_ERROR']) {
@@ -619,18 +630,18 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     const A = keypair().address;
     // service level: progress registry fills while walking and zeroes at the end
     let release; const gate = new Promise((r) => { release = r; });
-    const client = stubClient(PG(3), { hold: async (n) => { if (n === 3) await gate; } });
+    const client = stubClient(PG(3, 100), { hold: async (n) => { if (n === 3) await gate; } });
     const svc = createMirrorService({ client, now: () => T0 });
     check('progress: idle → {fetching:false, pages:0, rows:0}', JSON.stringify(svc.progress(A)) === '{"fetching":false,"pages":0,"rows":0}');
     const p = svc.get(A);
     for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
-    check('progress: mid-walk → fetching:true with pages and rows so far (2 pages, 600 rows), never a total', JSON.stringify(svc.progress(A)) === '{"fetching":true,"pages":2,"rows":600}');
+    check('progress: mid-walk → fetching:true with pages and rows so far (2 pages, 200 rows), never a total', JSON.stringify(svc.progress(A)) === '{"fetching":true,"pages":2,"rows":200}');
     release(); await p;
     check('progress: zeroed when the walk ends', JSON.stringify(svc.progress(A)) === '{"fetching":false,"pages":0,"rows":0}');
 
     // cancel: a single waiter leaves → the walk aborts, no further request, nothing cached
     let rel2; const g2 = new Promise((r) => { rel2 = r; });
-    const c2 = stubClient(PG(5), { hold: async (n, signal) => { if (n === 2) await Promise.race([g2, new Promise((r) => signal.addEventListener('abort', r, { once: true }))]); } });
+    const c2 = stubClient(PG(5, 100), { hold: async (n, signal) => { if (n === 2) await Promise.race([g2, new Promise((r) => signal.addEventListener('abort', r, { once: true }))]); } });
     const s2 = createMirrorService({ client: c2, now: () => T0 });
     const ctl = new AbortController();
     const w = s2.get(A, { signal: ctl.signal }).then(() => 'resolved', (e) => e.name);
@@ -643,7 +654,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
 
     // two tabs joined: one leaves, the walk keeps running for the other
     let rel3; const g3 = new Promise((r) => { rel3 = r; });
-    const c3 = stubClient(PG(3), { hold: async (n) => { if (n === 2) await g3; } });
+    const c3 = stubClient(PG(3, 100), { hold: async (n) => { if (n === 2) await g3; } });
     const s3 = createMirrorService({ client: c3, now: () => T0 });
     const ctlA = new AbortController(); const ctlB = new AbortController();
     const wa = s3.get(A, { signal: ctlA.signal }).then(() => 'resolved', (e) => e.name);
@@ -651,11 +662,11 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
     ctlA.abort(); rel3();
     const rb = await wb;
-    check('cancel: a walk another tab joined keeps running for it (TE-9 join + §11.8)', (await wa) === 'CancelledError' && rb.meta.rowCount === 900 && c3.calls.length === 3 && s3._size() === 1);
+    check('cancel: a walk another tab joined keeps running for it (TE-9 join + §11.8)', (await wa) === 'CancelledError' && rb.meta.rowCount === 300 && c3.calls.length === 9 && s3._size() === 1);
 
     // a disconnect (clear) mid-walk drops the result
     let rel4; const g4 = new Promise((r) => { rel4 = r; });
-    const c4 = stubClient(PG(3), { hold: async (n, signal) => { if (n === 2) await Promise.race([g4, new Promise((r) => signal.addEventListener('abort', r, { once: true }))]); } });
+    const c4 = stubClient(PG(3, 100), { hold: async (n, signal) => { if (n === 2) await Promise.race([g4, new Promise((r) => signal.addEventListener('abort', r, { once: true }))]); } });
     const s4 = createMirrorService({ client: c4, now: () => T0 });
     const w4 = s4.get(A).then(() => 'resolved', (e) => e.name);
     for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
@@ -670,7 +681,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
       calls.push(url);
       if (calls.length === 2) await Promise.race([gate, new Promise((r) => init.signal.addEventListener('abort', r, { once: true }))]);
       if (init.signal.aborted) throw new Error('aborted');
-      return { ok: true, status: 200, json: async () => ({ data: PG(1)[0], meta: { next_cursor: `c${calls.length}` } }) };
+      return { ok: true, status: 200, json: async () => ({ data: PG(1)[0].slice(0, 100), meta: { next_cursor: `c${calls.length}` } }) };
     };
     const S = await startRoutes(fetchImpl, () => T0);
     const p = await S.prove(keypair());
@@ -678,7 +689,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     const pending = S.req('GET', ROUTES.report, { cookie: p.cookie, signal: ctl.signal }).catch((e) => e.name);
     for (let i = 0; i < 20 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
     const prog = await S.req('GET', ROUTES.progress, { cookie: p.cookie });
-    check('progress route: while /report is pending → {fetching:true, pages:1, rows:300}', prog.status === 200 && prog.json.fetching === true && prog.json.pages === 1 && prog.json.rows === 300);
+    check('progress route: while /report is pending → {fetching:true, pages:1, rows:100}', prog.status === 200 && prog.json.fetching === true && prog.json.pages === 1 && prog.json.rows === 100);
     ctl.abort();
     await pending;
     for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 10));

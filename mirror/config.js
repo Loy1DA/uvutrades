@@ -15,9 +15,9 @@ const LOCKED = Object.freeze({
   MIRROR_HOP_USD_LEG: 'first',          // WQ-01 a1
   MIRROR_COST_BASIS: 'paper-desk',      // WQ-02 b
   MIRROR_PREWINDOW_MODE: 'skip',        // WQ-03 a
-  MIRROR_WINDOW_DAYS: 7,                // WQ-04 a
+  MIRROR_WINDOW_DAYS: 90,               // WQ-04 a, superseded by Eric's ruling 2026-12-12: 90 days (was 7)
   MIRROR_FEES_MODE: 'none',             // WQ-06 a ("before fees")
-  MIRROR_MAX_ROWS: 2000,                // WQ-08 b
+  MIRROR_MAX_ROWS: 300,                 // WQ-08 b, superseded by Eric's ruling 2026-12-12: the 300 most recent swaps (was 2000)
   MIRROR_CHALLENGE_TTL_SECONDS: 300,    // WQ-09 a (challenge only)
   // Spec v1.1 (Eric, 11:30 PM ET direct; 11:31 PM ET card t96s313):
   MIRROR_PROOF_TTL_SECONDS: 86400,      // WQ-09 as amended: 24 h, survives tab close, cleared on disconnect/switch (TE-5)
@@ -45,7 +45,7 @@ const RULED = Object.freeze({
   // skipped + counted; both ends ⇒ the cash-like skip below.
   MIRROR_HOP_SIDE_MODE: 'cashlike-end',
   // C-2: ask CoinGecko for anomalous rows (include_anomalous=true), then
-  // exclude and count them. They count toward the 2000-row cap.
+  // exclude and count them. They count toward the row cap.
   MIRROR_REQUEST_ANOMALOUS: true,
 });
 
@@ -62,6 +62,7 @@ const OPEN = Object.freeze({
 const ENGINEER = Object.freeze({
   MIRROR_PRO_BASE: 'https://pro-api.coingecko.com/api/v3', // wallet endpoints are pro-host only
   MIRROR_PER_PAGE: 300,                 // TE-2 / spec P1
+  MIRROR_API_MAX_WINDOW_DAYS: 30,       // TE-1 measurements: CoinGecko rejects a from/to span over 30 days (HTTP 400) — wider windows are walked in ≤30-day chunks, newest first
   MIRROR_REQUEST_TIMEOUT_MS: 15000,     // TE-1: per-page server timeout (app uses 8 s for browser loads; 300-row pages are larger)
   MIRROR_RETRY_LIMIT: 0,                // TE-2: no automatic retry — stop, keep rows, report the reason
   MIRROR_DIV_SCALE: 40,                 // P3: decimal places kept on division, rounded half away from zero

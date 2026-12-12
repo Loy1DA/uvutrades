@@ -2859,7 +2859,7 @@ walletBtn.addEventListener('click', async () => {
 });
 
 // ---------------- Wallet Mirror (real-wallet habit report) ----------------
-// The Mirror reads the connected wallet's last 7 days of real swaps
+// The Mirror reads the connected wallet's last 90 days of real swaps
 // (server-side, from CoinGecko onchain data) and runs the same habit
 // checks as the paper desk. Proof is a signed message — read-only, no
 // transaction, nothing moves. The server holds the proof in a cookie
@@ -2975,17 +2975,17 @@ function renderMirror(j) {
   if (m.window) {
     const from = new Date(m.window.from).toLocaleDateString('en-US');
     const to = new Date(m.window.to).toLocaleDateString('en-US');
-    mirrorResults.appendChild(mirrorEl('p', 'muted small', `Window: ${from} → ${to} (last 7 days)`));
+    mirrorResults.appendChild(mirrorEl('p', 'muted small', `Window: ${from} → ${to} — last 90 days · ${m.swapCount != null ? m.swapCount : '—'} swaps`));
   }
 
   if (m.reason && m.reason.code === 'WALLET_EMPTY') {
-    mirrorResults.appendChild(mirrorEl('p', 'muted', 'No trades in this window — the Mirror found no swaps for this wallet in the last 7 days.'));
+    mirrorResults.appendChild(mirrorEl('p', 'muted', 'No trades in this window — the Mirror found no swaps for this wallet in the last 90 days.'));
     return;
   }
 
   if (m.state === 'PARTIAL' && m.reason) {
     let note = 'This report is partial.';
-    if (m.reason.code === 'CAP_REACHED' && m.cap) note = `Your week was bigger than the Mirror's cap — this report covers your newest ${Number(m.cap.maxRows).toLocaleString('en-US')} rows only.`;
+    if (m.reason.code === 'CAP_REACHED' && m.cap) note = `Your last 90 days were bigger than the Mirror's cap — this report covers your newest ${Number(m.cap.maxRows).toLocaleString('en-US')} swaps only, back to ${new Date(m.cap.from).toLocaleDateString('en-US')}.`;
     if (m.reason.code === 'PAGE_FAILED') note = 'Some of your swap history failed to load — this report is partial. Run it again to retry the missing pages.';
     mirrorResults.appendChild(mirrorEl('p', 'pattern-line', note));
   }
@@ -3062,6 +3062,14 @@ function renderMirror(j) {
   if (cc && Array.isArray(cc.rows)) {
     const rows = cc.rows.filter((row) => row.trades > 0);
     if (rows.length || (cc.clean && cc.clean.trades > 0)) {
+      // Context for the cost box, shown never scored: the window's
+      // realized result. The engine counts only closes whose buys are
+      // inside the window (a sell of an older holding has no cost basis
+      // in the data and is left out); open positions are never marked.
+      const pnlHead = mirrorEl('p', null, `Realized P&L (${fees}): ${mirrorMoney(r.realized && r.realized.usd)}`);
+      pnlHead.style.fontWeight = '600';
+      mirrorResults.appendChild(pnlHead);
+      mirrorResults.appendChild(mirrorEl('p', 'muted small', 'Counted from closes in this window whose buys are in the window too. Sells of holdings bought before the window are left out, and open positions are never marked.'));
       const title = mirrorEl('p', null, `What each habit cost you (${fees})`);
       title.style.fontWeight = '600';
       mirrorResults.appendChild(title);
@@ -3122,7 +3130,7 @@ async function mirrorRun() {
     res = await fetch('/api/mirror/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address, message: j.message, signature: mirrorB58Encode(signature) }) });
     j = await res.json().catch(() => null);
     if (!res.ok) throw new Error(mirrorErrText(j));
-    mirrorStatus.textContent = 'Proven — reading your last 7 days of swaps…';
+    mirrorStatus.textContent = 'Proven — reading your last 90 days of swaps…';
     const poll = setInterval(async () => {
       try {
         const pr = await fetch('/api/mirror/progress');

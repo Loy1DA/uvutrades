@@ -65,7 +65,7 @@ never direction: no buy calls, no predictions. See
 
 The same habit engine, pointed at a real wallet. Connect a Solana wallet
 and sign a read-only proof — no transaction, nothing moves — and the
-Mirror reads your last 7 days of actual swaps (CoinGecko onchain data,
+Mirror reads your last 90 days of actual swaps (CoinGecko onchain data,
 fetched server-side after the signed proof), normalises them into buys
 and sells, and runs the habit checks on them: flags with receipts, the
 four patterns, realized P&L and payoff ratio, and a "what each habit

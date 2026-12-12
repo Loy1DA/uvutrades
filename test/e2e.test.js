@@ -2186,5 +2186,21 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.indexOf('id="mirror"') !== -1 &&
     pageHtml.indexOf('id="mirror"') < pageHtml.indexOf('<h2>Habit report</h2>'));
 
+  // ---- Wallet Mirror window + P&L line (Eric, 2026-12-12) ----
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  check('mirror copy: the page and the app speak of the 90-day Mirror window, never the old 7 days',
+    pageHtml.includes("Mirror reads your real wallet's last 90 days of swaps") &&
+    appJs.includes('reading your last 90 days of swaps') &&
+    !appJs.includes('last 7 days') && !pageHtml.includes("wallet's last 7 days"));
+  check('mirror report: the coverage line prints the window and the swap count on the report\'s face',
+    appJs.includes('— last 90 days · ${m.swapCount != null ? m.swapCount : \'—\'} swaps'));
+  check('mirror report: a capped read says plainly that it covers the newest swaps only, back to the oldest date read',
+    appJs.includes('Your last 90 days were bigger than the Mirror\'s cap — this report covers your newest') &&
+    appJs.includes('swaps only, back to ${new Date(m.cap.from).toLocaleDateString(\'en-US\')}'));
+  check('mirror report: the realized P&L line sits beside the habit cost box, labelled before fees, with its counting basis stated',
+    appJs.includes('`Realized P&L (${fees}): ${mirrorMoney(r.realized && r.realized.usd)}`') &&
+    appJs.includes('Counted from closes in this window whose buys are in the window too. Sells of holdings bought before the window are left out, and open positions are never marked.') &&
+    appJs.indexOf('Realized P&L (${fees})') < appJs.indexOf('What each habit cost you'));
+
   console.log(`\nAll ${passed} checks passed.`);
 })().catch((err) => { console.error(err.message || err); process.exit(1); });

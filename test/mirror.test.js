@@ -132,13 +132,13 @@ const client = (fetchImpl, o = {}) => createWalletClient({ apiKey: FAKE_KEY, pla
     const pages = [0, 1, 2, 3].map((p) => Array.from({ length: p < 3 ? 300 : 7 }, (_, i) => row(p * 300 + i)));
     const srv = pagedServer(pages);
     const progress = [];
-    const r = see(await fetchWindow(client(srv), W1, { now: NOW, onProgress: (x) => progress.push(x) }));
+    const r = see(await fetchWindow(client(srv), W1, { now: NOW, windowDays: 7, maxRows: 2000, onProgress: (x) => progress.push(x) }));
     check('fetch: K=4 mocked pages are all read and the counts match', r.state === 'READY' && r.pages === 4 && r.rowCount === 907 && srv.calls.length === 4);
     check('fetch: progress reports pages and rows so far', progress.length === 4 && progress[3].rows === 907 && progress[3].pages === 4);
     check('fetch (§11.5): READY has reasonCode null, no cap, range = oldest/newest block_timestamp', r.reasonCode === null && !r.cap && r.range.from === r.rows[906].attributes.block_timestamp && r.range.to === r.rows[0].attributes.block_timestamp);
     const q = new URL(srv.calls[0].url).searchParams;
-    check('fetch: 7-day window, from/to sent together on every page', srv.calls.every((c) => { const s = new URL(c.url).searchParams; return s.get('from') === q.get('from') && s.get('to') === q.get('to'); })
-      && Number(q.get('to')) - Number(q.get('from')) === LOCKED.MIRROR_WINDOW_DAYS * 86400 && Number(q.get('to')) === NOW / 1000);
+    check('fetch: the requested window is sent as from/to together on every page (7 days here, ending at now)', srv.calls.every((c) => { const s = new URL(c.url).searchParams; return s.get('from') === q.get('from') && s.get('to') === q.get('to'); })
+      && Number(q.get('to')) - Number(q.get('from')) === 7 * 86400 && Number(q.get('to')) === NOW / 1000);
     check('fetch: no rows invented (every row came from the mock)', r.rows.every((x, i) => x === pages[Math.floor(i / 300)][i % 300]));
   }
   {
@@ -146,9 +146,9 @@ const client = (fetchImpl, o = {}) => createWalletClient({ apiKey: FAKE_KEY, pla
     await fetchWindow(client(srv), W1, { now: NOW });
     check('C-2: the fetch asks for anomalous rows (include_anomalous=true)', new URL(srv.calls[0].url).searchParams.get('include_anomalous') === 'true');
     const pages = Array.from({ length: 8 }, (_, p) => Array.from({ length: 300 }, (_, i) => { const r = row(p * 300 + i); r.attributes.is_anomalous = i % 10 === 0; return r; }));
-    const r = await fetchWindow(client(pagedServer(pages)), W1, { now: NOW });
+    const r = await fetchWindow(client(pagedServer(pages)), W1, { now: NOW, windowDays: 7, maxRows: 2000 });
     const anomalousKept = r.rows.filter((x) => x.attributes.is_anomalous).length;
-    check('C-2: anomalous rows count toward the 2000-row cap', r.state === 'PARTIAL' && r.rows.length === 2000 && anomalousKept === 200);
+    check('C-2: anomalous rows count toward the row cap (2000, pinned for this test)', r.state === 'PARTIAL' && r.rows.length === 2000 && anomalousKept === 200);
     const n = normalise(r.rows, { capBoundaryTx: r.boundaryTx });
     check('C-2: anomalous rows are then excluded and counted', n.skipped.anomalousRows === 200 && n.swaps.length === 1800 - n.skipped.capBoundaryTx);
     check('C-5: a capped fetch names the boundary tx (oldest kept row)', r.boundaryTx === r.rows[1999].attributes.tx_hash);
@@ -162,21 +162,60 @@ const client = (fetchImpl, o = {}) => createWalletClient({ apiKey: FAKE_KEY, pla
   {
     const pages = Array.from({ length: 8 }, (_, p) => Array.from({ length: 300 }, (_, i) => row(p * 300 + i, new Date(NOW - (p * 300 + i) * 1000).toISOString().replace('.000', ''))));
     const srv = pagedServer(pages);
-    const r = see(await fetchWindow(client(srv), W1, { now: NOW }));
+    const r = see(await fetchWindow(client(srv), W1, { now: NOW, windowDays: 7, maxRows: 2000 }));
     const oldest = r.rows[r.rows.length - 1].attributes.block_timestamp;
-    check('fetch: cap ⇒ PARTIAL with exactly the newest 2000 rows', r.state === 'PARTIAL' && r.rows.length === 2000 && r.rows[0] === pages[0][0] && r.rows[1999] === pages[6][199]);
+    check('fetch: cap ⇒ PARTIAL with exactly the newest 2000 rows (cap pinned for this test)', r.state === 'PARTIAL' && r.rows.length === 2000 && r.rows[0] === pages[0][0] && r.rows[1999] === pages[6][199]);
     check('fetch (§11.5/§11.9): CAP_REACHED, no server-built sentence; cap.from = range.from (oldest kept), cap.to = range.to', r.reasonCode === 'CAP_REACHED' && r.reason === undefined && r.cap.maxRows === 2000
       && r.cap.from === oldest && r.cap.from === r.range.from && r.cap.to === r.range.to && r.error === undefined);
     check('fetch: the walk stops at the cap (7 pages, not 8)', srv.calls.length === 7);
   }
   {
     const pages = [Array.from({ length: 300 }, (_, i) => row(i)), Array.from({ length: 300 }, (_, i) => row(300 + i))];
-    const r = see(await fetchWindow(client(pagedServer(pages)), W1, { now: NOW, maxRows: 600 }));
+    const r = see(await fetchWindow(client(pagedServer(pages)), W1, { now: NOW, windowDays: 7, maxRows: 600 }));
     check('fetch: exactly at the cap with no next page is READY, not PARTIAL', r.state === 'READY' && r.rowCount === 600);
+  }
+  {
+    // Default window (Eric, 2026-12-12): 90 days at the 300-row cap,
+    // walked in ≤30-day chunks because the API rejects a wider from/to
+    // in one request (TE-1 measurements). This mock is window-aware: it
+    // serves only the rows inside the requested [from, to].
+    const DAY = 86400;
+    const toS = NOW / 1000;
+    const ages = [1, 15, 31, 45, 61, 89]; // days old — spread across all three chunks
+    const spread = [];
+    ages.forEach((d, k) => { for (let j = 0; j < 5; j++) spread.push(row(5000 + k * 10 + j, new Date(NOW - d * DAY * 1000 - j * 3600000).toISOString().replace('.000', ''))); });
+    const winSrv = mockFetch((u) => {
+      const s = u.searchParams;
+      const f = Number(s.get('from')); const t = Number(s.get('to'));
+      const inWin = spread.filter((r) => { const ts = Date.parse(r.attributes.block_timestamp) / 1000; return ts >= f && ts <= t; });
+      return { status: 200, body: { data: inWin, meta: { next_cursor: null } } };
+    });
+    const r = see(await fetchWindow(client(winSrv), W1, { now: NOW }));
+    const spans = winSrv.calls.map((c) => { const s = new URL(c.url).searchParams; return [Number(s.get('from')), Number(s.get('to'))]; });
+    check('fetch (90-day default): a wallet with swaps spread over 90 days is fully read — 3 chunks, every row, READY', r.state === 'READY' && r.rowCount === 30 && winSrv.calls.length === 3
+      && new Set(r.rows.map((x) => x.id)).size === 30);
+    check('fetch (90-day default): every request span is ≤ 30 days (the API max) and together they cover the full 90 days ending at now', spans.every(([f, t]) => t - f <= 30 * DAY && f < t)
+      && spans[0][1] === toS && spans[spans.length - 1][0] === toS - LOCKED.MIRROR_WINDOW_DAYS * DAY
+      && Date.parse(r.window.to) - Date.parse(r.window.from) === LOCKED.MIRROR_WINDOW_DAYS * 86400000);
+    const seamRow = row(6001, new Date(NOW - 30 * DAY * 1000).toISOString().replace('.000', ''));
+    const seamSrv = mockFetch((u) => {
+      const s = u.searchParams;
+      const f = Number(s.get('from')); const t = Number(s.get('to'));
+      const all = [row(6002, new Date(NOW - 10 * DAY * 1000).toISOString().replace('.000', '')), seamRow, row(6003, new Date(NOW - 40 * DAY * 1000).toISOString().replace('.000', ''))];
+      const inWin = all.filter((r) => { const ts = Date.parse(r.attributes.block_timestamp) / 1000; return ts >= f && ts <= t; });
+      return { status: 200, body: { data: inWin, meta: { next_cursor: null } } };
+    });
+    const sr = see(await fetchWindow(client(seamSrv), W1, { now: NOW }));
+    check('fetch (90-day default): a trade on a chunk seam is returned by both chunks but kept once', sr.state === 'READY' && sr.rowCount === 3 && sr.rows.filter((x) => x.id === seamRow.id).length === 1);
+    const bigPages = [0, 1, 2].map((p) => Array.from({ length: 300 }, (_, i) => row(7000 + p * 300 + i)));
+    const bigSrv = pagedServer(bigPages);
+    const br = see(await fetchWindow(client(bigSrv), W1, { now: NOW }));
+    check('fetch (300 default cap): the pull stops at the 300 most recent swaps — PARTIAL/CAP_REACHED after one full page', br.state === 'PARTIAL' && br.reasonCode === 'CAP_REACHED' && br.rowCount === 300 && br.rows[0] === bigPages[0][0] && br.rows[299] === bigPages[0][299] && bigSrv.calls.length === 1);
+    check('fetch (300 default cap): cap carries maxRows = the locked 300 and the kept range', br.cap.maxRows === 300 && br.cap.maxRows === LOCKED.MIRROR_MAX_ROWS && br.cap.from === br.range.from && br.cap.to === br.range.to);
   }
   for (const status of [429, 401, 503]) {
     const pages = [0, 1, 2, 3].map((p) => Array.from({ length: 300 }, (_, i) => row(p * 300 + i)));
-    const r = see(await fetchWindow(client(pagedServer(pages, { failAt: 3, failStatus: status })), W1, { now: NOW }));
+    const r = see(await fetchWindow(client(pagedServer(pages, { failAt: 3, failStatus: status })), W1, { now: NOW, windowDays: 7, maxRows: 2000 }));
     check(`fetch: ${status} on page 3 ⇒ PARTIAL with pages 1–2 and the reason`, r.state === 'PARTIAL' && r.rowCount === 600 && r.reasonCode === 'PAGE_FAILED' && r.cap === undefined
       && r.error.code === (status === 429 ? 'RATE_LIMITED' : status === 401 ? 'PLAN_UNAVAILABLE' : 'UPSTREAM_ERROR') && (status === 401 || r.error.reason.endsWith(`CoinGecko responded ${status}`)) && r.range.to === r.rows[0].attributes.block_timestamp);
   }
