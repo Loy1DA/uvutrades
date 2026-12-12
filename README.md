@@ -311,7 +311,7 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 ## Testing
 
-**760 checks, all passing**, in six zero-dependency suites:
+**766 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
@@ -320,7 +320,7 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 | Mirror engine | 146 | `node test/mirror-engine.test.js` |
 | Mirror proof receipts | 14 | `npm run test:proof` |
 | Calibration | 28 | `npm run test:calibration` |
-| Data feeds / failover | 57 | `npm run test:feeds` |
+| Data feeds / failover | 63 | `npm run test:feeds` |
 
 The calibration suite runs scripted trader archetypes through the
 grading engine to prove the scores separate them: a disciplined

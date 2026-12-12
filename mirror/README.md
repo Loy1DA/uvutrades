@@ -1,13 +1,13 @@
 # Wallet Mirror — server side (Trading Engineer notes)
 
-Branch `mirror-trading`. Builds to spec v1.3 (`/workspace/tradintime/wallet-mirror/wallet-mirror-spec-v1.md`). **§11 is the one binding API contract**; every wire name lives in `mirror/api.js`.
+Branch `mirror-trading`. Builds to spec v1.3 (spec in the project's wallet-mirror test workspace). **§11 is the one binding API contract**; every wire name lives in `mirror/api.js`.
 Analysis runs on the server (§11.1 #1).
 
 ## Run the tests
 - Existing paper desk: `npm test` → 429 checks.
 - Mirror units, fixtures and C-rules: `node test/mirror.test.js` → 86 checks. `npm run test:mirror` runs this file only; `package.json` is left as is until merge (Orchestrator).
 - Engine, proof, cache, routes and the server spawn: `node test/mirror-engine.test.js` → 146 checks.
-- Proof receipts: `node test/mirror-proof.test.js` → 14 checks. Calibration: `node test/calibration.test.js` → 28 checks. Data feeds: `node test/feeds.test.js` → 57 checks. Suite total: 760.
+- Proof receipts: `node test/mirror-proof.test.js` → 14 checks. Calibration: `node test/calibration.test.js` → 28 checks. Data feeds: `node test/feeds.test.js` → 63 checks. Suite total: 766.
 
 None of the tests use the network or the key. The live data is frozen in `test/fixtures/`.
 

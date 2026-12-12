@@ -168,7 +168,7 @@ on failure, never estimated.
 
 | Var | Required | Effect |
 |---|---|---|
-| `COINGECKO_API_KEY` | yes (primary) | CoinGecko Pro key; the demo key also works |
+| `COINGECKO_API_KEY` | no | Optional: with no key, the app uses the keyless public API (rate-limited); when set, the key (Pro or demo) only raises limits |
 | `HELIUS_API_KEY` | no | Activates the Mirror history fallback + Helius RPC for the Solana strip. Without it, both are silently inactive and CoinGecko is the sole Mirror source, exactly as before the layer existed |
 | `RUGCHECK_API_KEY` | no | Sent as `X-API-KEY` to RugCheck when present. Keyless works without it |
 | `PYTH_API_KEY` | no | Bearer for Pyth Hermes. Without it (and with keyless Hermes walled, as of 2026-12-12) the Pyth benchmark stays dormant and CoinGecko serves |
