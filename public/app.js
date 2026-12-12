@@ -1661,6 +1661,7 @@ function renderReport() {
   // the page — the point of the app, visible before the token list.
   const scoreStat = document.getElementById('stat-score');
   if (scoreStat) scoreStat.textContent = r.score ? String(r.score.value) : '—';
+  updateHero(r);
   if (btn) btn.disabled = r.trades === 0;
   if (!r.trades) {
     el.innerHTML = '<p class="muted">Make a few trades — your report builds itself from what you do.</p>';
@@ -1725,6 +1726,44 @@ function renderReport() {
     ${r.tilt ? `<p class="pattern-line">${esc(r.tilt)}</p>` : ''}
     ${r.martingale ? `<p class="pattern-line">${esc(r.martingale)}</p>` : ''}
     ${r.pace ? `<p class="pattern-line">${esc(r.pace)}</p>` : ''}`;
+}
+
+// The hero at the top of the page mirrors the report's headline
+// numbers — the same computed score and You vs You, never a painted
+// sample. The ring fills to the score; the bars are the two You vs
+// You stretches on the same 0–100 scale. Called from renderReport,
+// so it tracks every trade, sample load and reset.
+const HERO_RING_CIRC = 364.4; // 2π × r=58, matches the SVG in index.html
+function updateHero(r) {
+  const num = document.getElementById('hero-score-num');
+  if (!num) return;
+  const note = document.getElementById('hero-score-note');
+  const ring = document.getElementById('hero-ring-fill');
+  if (r.score) {
+    num.textContent = String(r.score.value);
+    if (ring) ring.style.strokeDashoffset = String(HERO_RING_CIRC * (1 - r.score.value / 100));
+    if (note) note.textContent = `−${r.score.deductionPoints} in deductions · +${r.score.creditPoints} in credits over your last ${r.score.windowOpens} opens. The full breakdown is in the report below.`;
+  } else {
+    num.textContent = '—';
+    if (ring) ring.style.strokeDashoffset = String(HERO_RING_CIRC);
+    if (note) note.textContent = r.trades
+      ? 'Your score unlocks at 3 opens — keep trading, or load the sample history in the report below to see a full one.'
+      : 'Make a few paper trades — or load the sample history in the report below — and your score appears here.';
+  }
+  const setBar = (barId, valId, v) => {
+    const bar = document.getElementById(barId);
+    const val = document.getElementById(valId);
+    if (val) val.textContent = v == null ? '—' : String(v);
+    if (bar) bar.style.width = v == null ? '0%' : `${v}%`;
+  };
+  setBar('hero-uvu-recent-bar', 'hero-uvu-recent', r.uvu ? r.uvu.recent : null);
+  setBar('hero-uvu-prior-bar', 'hero-uvu-prior', r.uvu ? r.uvu.prior : null);
+  const uvuNote = document.getElementById('hero-uvu-note');
+  if (uvuNote) {
+    uvuNote.textContent = r.uvu
+      ? `Delta ${r.uvu.delta >= 0 ? '+' : ''}${r.uvu.delta} — the recent stretch grades ${r.uvu.delta >= 0 ? 'better' : 'worse'} than the one before it.`
+      : 'You vs You unlocks at 6 opens — your recent stretch against the one before it.';
+  }
 }
 
 // The habit check lives INSIDE the trade box, above the confirm
@@ -2523,7 +2562,7 @@ function renderSampleNote() {
   if (!el) return;
   const on = state.sample === true;
   el.textContent = on
-    ? 'Sample history loaded — a scripted week of example trades, graded by the same engine, so you can see a full report before making your own. They are not your trades: Reset paper account (top of the page) clears them and starts a fresh $10,000 account.'
+    ? 'Sample history loaded — a scripted week of example trades, graded by the same engine, so you can see a full report before making your own. They are not your trades: Reset paper account (in the desk below) clears them and starts a fresh $10,000 account.'
     : '';
   el.classList.toggle('hidden', !on);
 }

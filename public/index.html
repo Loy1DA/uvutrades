@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="UvU Trades is a paper-trading screener and decision log.">
+<meta name="description" content="UvU Trades is a paper-trading desk that grades your habits, not your P&L — and a Wallet Mirror that runs the same checks on your real Solana wallet.">
 <meta property="og:title" content="UvU Trades — Paper-Trading Screener + Decision Log">
 <meta property="og:description" content="Paper trading that grades your habits, not your P&L. UvU Trades measures timing, sizing and exits from what you do — revenge trades, chasing green, sizing up — with every flag printing its evidence.">
 <meta property="og:type" content="website">
@@ -13,20 +13,15 @@
 <meta name="twitter:title" content="UvU Trades — Paper-Trading Screener + Decision Log">
 <meta name="twitter:description" content="Paper trading that grades your habits, not your P&L. UvU Trades measures timing, sizing and exits from what you do — revenge trades, chasing green, sizing up — with every flag printing its evidence.">
 <meta name="twitter:image" content="https://paper-desk-tc1w.onrender.com/og-lockup.png">
-<title>UvU Trades — Paper-Trading Screener + Decision Log</title>
+<title>UvU Trades — Your P&amp;L is luck. Your habits are you.</title>
 <link rel="icon" type="image/webp" href="logo-mark.webp">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
-    <img class="brand-logo" src="logo-mark.webp" alt="UvU Trades logo" width="54" height="54">
-    <div>
-      <h1>UvU Trades</h1>
-      <p class="tagline">A paper-trading screener + decision log.
-      Your habits are measured from what you <em>do</em> — timing, sizing, exits — not from what you say.
-      A reason is welcome, never required.</p>
-    </div>
+    <img class="brand-logo" src="logo-mark.webp" alt="UvU Trades logo" width="40" height="40">
+    <span class="brand-name">UvU Trades</span>
   </div>
   <div class="wallet-box">
     <button id="wallet-btn" class="btn btn-wallet">Connect Solana Wallet</button>
@@ -38,24 +33,88 @@
 <div id="stub-banner" class="banner hidden">
   ⚠ <span id="stub-banner-text">Showing <strong>stub data</strong> — the CoinGecko API was unreachable, so prices are placeholders.</span>
 </div>
+
 <main>
-  <div class="mirror-banner">
-    <span><strong>New — Wallet Mirror:</strong> the same habit checks, run on your real wallet's last 7 days of swaps.</span>
-    <a href="#mirror">Try it ↓</a>
-  </div>
-  <section class="card account-card">
-    <div class="stat"><span class="label">Paper cash</span><strong id="stat-cash">—</strong></div>
-    <div class="stat"><span class="label">Equity (cash + positions)</span><strong id="stat-equity">—</strong></div>
-    <div class="stat"><span class="label">Realized P&amp;L</span><strong id="stat-realized">—</strong></div>
-    <div class="stat"><span class="label">Habit flags</span><strong id="stat-flags">0</strong></div>
-    <div class="stat"><span class="label">Habit Score</span><strong id="stat-score">—</strong></div>
-    <button id="reset-btn" class="btn btn-ghost">Reset paper account</button>
-    <p id="stat-note" class="muted small"></p>
+  <!-- Hero -->
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="kicker">Paper trading · Habit engine · Wallet Mirror</p>
+      <h2 class="hero-title">Your P&amp;L is luck.<br><span class="grad">Your habits are you.</span></h2>
+      <p class="hero-sub">UvU Trades is a $10,000 paper-trading desk with a habit engine underneath. Every trade is timed, sized, and priced against the token's own week — and graded on what you <em>did</em>: the revenge trade, the chase, the clean cut, the plan you actually followed. A reason is welcome, never required.</p>
+      <div class="hero-ctas">
+        <a class="btn btn-primary" href="#desk">Open the desk</a>
+        <a class="btn btn-ghost" href="#mirror">Run the Wallet Mirror</a>
+      </div>
+      <p class="hero-script">vice hours, Solana speed</p>
+    </div>
+    <div class="hero-card">
+      <div class="hero-score">
+        <div class="ring-wrap">
+          <svg class="ring" width="132" height="132" viewBox="0 0 132 132" aria-hidden="true">
+            <defs>
+              <linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#9945ff"></stop>
+                <stop offset="52%" stop-color="#ff2e9a"></stop>
+                <stop offset="100%" stop-color="#ff7a00"></stop>
+              </linearGradient>
+            </defs>
+            <circle class="ring-track" cx="66" cy="66" r="58"></circle>
+            <circle class="ring-fill" id="hero-ring-fill" cx="66" cy="66" r="58"></circle>
+          </svg>
+          <div class="ring-center"><strong id="hero-score-num">—</strong><span class="muted small">/ 100</span></div>
+        </div>
+        <div class="hero-score-text">
+          <span class="label">Habit Score</span>
+          <p id="hero-score-note" class="muted small">Make a few paper trades — or load the sample history in the report below — and your score appears here.</p>
+        </div>
+      </div>
+      <div class="uvu-bars">
+        <p class="uvu-title">You vs You</p>
+        <div class="uvu-row"><span class="uvu-label">Recent</span><div class="bar"><i id="hero-uvu-recent-bar"></i></div><strong id="hero-uvu-recent">—</strong></div>
+        <div class="uvu-row"><span class="uvu-label">Before</span><div class="bar"><i id="hero-uvu-prior-bar"></i></div><strong id="hero-uvu-prior">—</strong></div>
+        <p id="hero-uvu-note" class="muted small">You vs You unlocks at 6 opens — your recent stretch against the one before it.</p>
+      </div>
+    </div>
   </section>
 
-  <section class="card" id="mirror">
+  <div class="proof-strip">
+    <span><strong>9</strong> habit flags</span>
+    <span><strong>4</strong> behavior patterns</span>
+    <span><strong>5</strong> good-habit credits</span>
+    <span><strong>552</strong> automated checks</span>
+    <span><strong>$0</strong> at risk</span>
+  </div>
+
+  <!-- The Mark -->
+  <section class="mark-section">
+    <div class="mark-copy">
+      <p class="kicker">The mark</p>
+      <h2 class="section-title">Two U's. One v. <span class="grad">You, looking at you.</span></h2>
+      <p class="muted">The name is the logo: the two U's are eyes, the v is the nose — the face you make at your own trading. Sunset gradient up top, Solana green underneath, on black. It stays readable from a billboard down to a favicon, which is the whole point of a mark.</p>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#9945ff"></i>Solana purple</span>
+        <span class="swatch"><i style="background:#ff2e9a"></i>Hot pink</span>
+        <span class="swatch"><i style="background:#ff7a00"></i>Sunset orange</span>
+        <span class="swatch"><i style="background:#14f195"></i>Solana green</span>
+      </div>
+    </div>
+    <div class="mark-stage">
+      <img class="mark-big" src="logo-lockup.webp" alt="UvU Trades logo — the UvU face in a sunset gradient over Solana green">
+      <div class="mark-sizes">
+        <figure><img src="logo-mark.webp" alt="UvU mark at app-icon size" width="48" height="48"><figcaption>App icon · 48px</figcaption></figure>
+        <figure><img class="avatar-cut" src="logo-mark.webp" alt="UvU mark at avatar size" width="32" height="32"><figcaption>Avatar · 32px</figcaption></figure>
+        <figure><img src="logo-mark.webp" alt="UvU mark at favicon size" width="16" height="16"><figcaption>Favicon · 16px</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- Wallet Mirror: the first feature -->
+  <section class="card feature" id="mirror">
     <div class="section-head">
-      <h2>Wallet Mirror</h2>
+      <div>
+        <p class="kicker">Wallet Mirror</p>
+        <h2 class="section-title">The same checks, on the trades you really made</h2>
+      </div>
       <button id="mirror-run-btn" class="btn btn-wallet">Run my Mirror report</button>
     </div>
     <p class="source-line">The Mirror reads your real wallet's last 7 days of swaps and grades the habits behind them with the same checks as the paper desk. Signing a short message proves the wallet is yours — read-only: no transaction, nothing moves, and the Mirror shows flags and the good habits it can see, never a score.</p>
@@ -63,94 +122,136 @@
     <div id="mirror-results"></div>
   </section>
 
-  <section class="card">
+  <!-- Habit Report -->
+  <section class="card feature">
     <div class="section-head">
-      <h2>Habit report</h2>
+      <div>
+        <p class="kicker">Habit Report</p>
+        <h2>Habit report</h2>
+      </div>
       <div class="controls">
         <button id="sample-btn" class="btn btn-ghost btn-small">Load a sample history</button>
         <button id="copy-report-btn" class="btn btn-ghost btn-small">Copy report</button>
       </div>
     </div>
+    <p class="muted">The bad habits deduct. The good habits earn points back. Every line prints its evidence — nothing is hidden in a black box.</p>
     <p id="sample-note" class="muted small hidden"></p>
     <div id="habit-report">
       <p class="muted">Make a few trades — your report builds itself from what you do.</p>
     </div>
   </section>
 
+  <!-- The desk -->
+  <section class="desk" id="desk">
+    <div class="desk-head">
+      <p class="kicker">The desk</p>
+      <h2 class="section-title">Trade paper. <span class="grad">Get graded.</span></h2>
+    </div>
 
-  <section class="card">
-    <div class="section-head">
-      <h2>Screener</h2>
-      <div class="controls">
-        <input type="search" id="token-search" class="search-input" placeholder="Search any token — the top 100, or beyond…" aria-label="Search tokens by name or symbol">
-        <span class="chip-row" role="group" aria-label="Screener view">
-          <button type="button" class="chip chip-on" id="view-cap">Market cap</button>
-          <button type="button" class="chip" id="view-gainers">Top gainers</button>
-          <button type="button" class="chip" id="view-losers">Top losers</button>
-        </span>
-        <label class="toggle">
-          <input type="checkbox" id="solana-toggle">
-          Solana ecosystem only
-        </label>
-        <button id="refresh-btn" class="btn btn-ghost">Refresh prices</button>
-        <span class="muted small">auto-refreshes every 60s</span>
+    <section class="card account-card">
+      <div class="stat"><span class="label">Paper cash</span><strong id="stat-cash">—</strong></div>
+      <div class="stat"><span class="label">Equity (cash + positions)</span><strong id="stat-equity">—</strong></div>
+      <div class="stat"><span class="label">Realized P&amp;L</span><strong id="stat-realized">—</strong></div>
+      <div class="stat"><span class="label">Habit flags</span><strong id="stat-flags">0</strong></div>
+      <div class="stat"><span class="label">Habit Score</span><strong id="stat-score">—</strong></div>
+      <button id="reset-btn" class="btn btn-ghost">Reset paper account</button>
+      <p id="stat-note" class="muted small"></p>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <h2>Screener</h2>
+        <div class="controls">
+          <input type="search" id="token-search" class="search-input" placeholder="Search any token — the top 100, or beyond…" aria-label="Search tokens by name or symbol">
+          <span class="chip-row" role="group" aria-label="Screener view">
+            <button type="button" class="chip chip-on" id="view-cap">Market cap</button>
+            <button type="button" class="chip" id="view-gainers">Top gainers</button>
+            <button type="button" class="chip" id="view-losers">Top losers</button>
+          </span>
+          <label class="toggle">
+            <input type="checkbox" id="solana-toggle">
+            Solana ecosystem only
+          </label>
+          <button id="refresh-btn" class="btn btn-ghost">Refresh prices</button>
+          <span class="muted small">auto-refreshes every 60s</span>
+        </div>
+      </div>
+      <p id="data-source" class="source-line">Loading market data…</p>
+      <p id="search-count" class="muted small"></p>
+      <div id="search-results" class="search-results hidden"></div>
+      <div class="table-wrap">
+        <table id="screener-table">
+          <thead>
+            <tr><th>#</th><th>Token</th><th>Price</th><th>24h %</th><th>24h Volume</th><th>Market Cap</th><th>Last 7 days</th><th></th></tr>
+          </thead>
+          <tbody id="screener-body">
+            <tr><td colspan="8" class="muted">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><button id="screener-more" class="btn btn-ghost hidden">Show more tokens</button></p>
+      <p class="attribution">Market data provided by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a>.</p>
+    </section>
+
+    <section class="card">
+      <h2>Open paper positions</h2>
+      <div class="table-wrap">
+        <table id="positions-table">
+          <thead>
+            <tr><th>Token</th><th>Size</th><th>Entry</th><th>Now</th><th>Unrealized P&amp;L</th><th></th></tr>
+          </thead>
+          <tbody id="positions-body">
+            <tr><td colspan="6" class="muted">No open positions. Pick a token above and paper-trade it.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p id="positions-note" class="muted small"></p>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <h2>Decision log</h2>
+        <div class="controls">
+          <button id="export-json-btn" class="btn btn-ghost btn-small">Export log (JSON)</button>
+          <button id="export-csv-btn" class="btn btn-ghost btn-small">Export log (CSV)</button>
+        </div>
+      </div>
+      <p class="muted">Every paper trade lands here — judged by behavior, not testimony.</p>
+      <ul class="muted small intro-list">
+        <li>Flags come from timing, sizing, and the week's price range: revenge trades, rapid re-entries, chasing green, sizing up, buying the top, selling the bottom, averaging down, herd buys.</li>
+        <li>Patterns watch the whole history: how long you hold winners vs losers, bursts after losses, escalating sizes, breaks from your own pace.</li>
+        <li>A reason is optional — no flag ever depends on it. Export the log to review your habits.</li>
+        <li>Each entry is stamped with the Solana slot reading returned at confirm time and, when connected, the wallet. That reading is the latest slot the server has, and it can be up to about 30 seconds old. It is not a transaction; paper trades never touch the chain.</li>
+      </ul>
+      <p id="log-mix" class="muted small"></p>
+      <p id="log-patterns" class="pattern-line"></p>
+      <div id="log-list" class="log-list">
+        <p class="muted">No trades yet.</p>
+      </div>
+    </section>
+  </section>
+
+  <!-- Built on Solana -->
+  <section class="solana-section">
+    <p class="kicker">Built on Solana</p>
+    <h2 class="section-title">Launching on SOL, <span class="grad">built for speed</span></h2>
+    <div class="solana-grid">
+      <div class="solana-point">
+        <h3>Building on Solana</h3>
+        <p class="muted">UvU Trades is launching on Solana: your wallet is your identity here — connect it and your paper account follows it, no email, no password. A deep, first-class Solana integration — up to an eventual partnership — is the goal on the roadmap, not a claim about today.</p>
+      </div>
+      <div class="solana-point">
+        <h3>Wallet-native Mirror</h3>
+        <p class="muted">The Wallet Mirror is Solana-native by design: one signed message proves the wallet is yours, the server reads its swaps from the chain, and every flag receipt carries a Proof button that pulls the trade's actual on-chain record — status, slot and block time, fetched live.</p>
+      </div>
+      <div class="solana-point">
+        <h3>Speed is a feature</h3>
+        <p class="muted">Habit checks only matter at the speed of trading. The desk reprices every 60 seconds, every logged trade is stamped with a live Solana slot reading, and the habit check fires inside the trade box — before you confirm, not after the damage.</p>
       </div>
     </div>
-    <p id="data-source" class="source-line">Loading market data…</p>
-    <p id="search-count" class="muted small"></p>
-    <div id="search-results" class="search-results hidden"></div>
-    <div class="table-wrap">
-      <table id="screener-table">
-        <thead>
-          <tr><th>#</th><th>Token</th><th>Price</th><th>24h %</th><th>24h Volume</th><th>Market Cap</th><th>Last 7 days</th><th></th></tr>
-        </thead>
-        <tbody id="screener-body">
-          <tr><td colspan="8" class="muted">Loading…</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <p><button id="screener-more" class="btn btn-ghost hidden">Show more tokens</button></p>
-    <p class="attribution">Market data provided by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a>.</p>
   </section>
 
-  <section class="card">
-    <h2>Open paper positions</h2>
-    <div class="table-wrap">
-      <table id="positions-table">
-        <thead>
-          <tr><th>Token</th><th>Size</th><th>Entry</th><th>Now</th><th>Unrealized P&amp;L</th><th></th></tr>
-        </thead>
-        <tbody id="positions-body">
-          <tr><td colspan="6" class="muted">No open positions. Pick a token above and paper-trade it.</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <p id="positions-note" class="muted small"></p>
-  </section>
-
-  <section class="card">
-    <div class="section-head">
-      <h2>Decision log</h2>
-      <div class="controls">
-        <button id="export-json-btn" class="btn btn-ghost btn-small">Export log (JSON)</button>
-        <button id="export-csv-btn" class="btn btn-ghost btn-small">Export log (CSV)</button>
-      </div>
-    </div>
-    <p class="muted">Every paper trade lands here — judged by behavior, not testimony.</p>
-    <ul class="muted small intro-list">
-      <li>Flags come from timing, sizing, and the week's price range: revenge trades, rapid re-entries, chasing green, sizing up, buying the top, selling the bottom, averaging down, herd buys.</li>
-      <li>Patterns watch the whole history: how long you hold winners vs losers, bursts after losses, escalating sizes, breaks from your own pace.</li>
-      <li>A reason is optional — no flag ever depends on it. Export the log to review your habits.</li>
-      <li>Each entry is stamped with the Solana slot reading returned at confirm time and, when connected, the wallet. That reading is the latest slot the server has, and it can be up to about 30 seconds old. It is not a transaction; paper trades never touch the chain.</li>
-    </ul>
-    <p id="log-mix" class="muted small"></p>
-    <p id="log-patterns" class="pattern-line"></p>
-    <div id="log-list" class="log-list">
-      <p class="muted">No trades yet.</p>
-    </div>
-  </section>
-
-
+  <!-- What's Cooking -->
   <section class="card">
     <details class="cooking-details" open>
       <summary><strong>What's Cooking</strong> — what people are searching for — not what to buy</summary>
@@ -162,6 +263,16 @@
     </details>
   </section>
 
+  <!-- Closing CTA -->
+  <section class="cta">
+    <img class="cta-mark" src="logo-mark.webp" alt="" width="64" height="64">
+    <h2 class="section-title">Your P&amp;L is luck.<br><span class="grad">Your habits are you.</span></h2>
+    <p class="muted">Start with $10,000 of paper money and a clean slate. The engine is watching what you do — in both directions.</p>
+    <div class="hero-ctas">
+      <a class="btn btn-primary" href="#desk">Open the desk</a>
+      <a class="btn btn-ghost" href="#mirror">Run the Wallet Mirror</a>
+    </div>
+  </section>
 </main>
 
 <!-- Trade modal: every trade lands in the decision log; the reason is optional -->
