@@ -2260,6 +2260,13 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('Watch the 3-minute demo') &&
     pageHtml.includes('https://www.youtube.com/watch?v=AAoIg2LChG8') &&
     pageHtml.includes('Free · paper trading only · not financial advice'));
+  check('layout: the closing CTA ends with the teaser lines verbatim, beneath the fine print',
+    pageHtml.includes('Your next trade already told on you, fix it before it happens.') &&
+    pageHtml.includes("It's always You Vs You....... or is it?") &&
+    pageHtml.indexOf('Free · paper trading only · not financial advice') <
+      pageHtml.indexOf('Your next trade already told on you, fix it before it happens.') &&
+    pageHtml.indexOf('Your next trade already told on you, fix it before it happens.') <
+      pageHtml.indexOf("It's always You Vs You....... or is it?"));
 
   // ---- Wallet Mirror window + P&L line (Eric, 2026-12-12) ----
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
