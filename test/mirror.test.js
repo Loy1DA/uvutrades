@@ -175,15 +175,15 @@ const client = (fetchImpl, o = {}) => createWalletClient({ apiKey: FAKE_KEY, pla
     check('fetch: exactly at the cap with no next page is READY, not PARTIAL', r.state === 'READY' && r.rowCount === 600);
   }
   {
-    // Default window (Eric, 2026-12-12): 90 days at the 300-row cap,
-    // walked in ≤30-day chunks because the API rejects a wider from/to
-    // in one request (TE-1 measurements). This mock is window-aware: it
-    // serves only the rows inside the requested [from, to].
+    // Default window (Eric, 2026-12-12): 30 days at the 300-row cap.
+    // The window equals the API's max from/to span (TE-1 measurements),
+    // so the default walk is a single chunk. This mock is window-aware:
+    // it serves only the rows inside the requested [from, to].
     const DAY = 86400;
     const toS = NOW / 1000;
-    const ages = [1, 15, 31, 45, 61, 89]; // days old — spread across all three chunks
+    const ages = [1, 15, 29, 30, 31, 45, 89]; // days old (minus up to 4 h) — 29/30 are the last ages inside the window; 31+ must be excluded
     const spread = [];
-    ages.forEach((d, k) => { for (let j = 0; j < 5; j++) spread.push(row(5000 + k * 10 + j, new Date(NOW - d * DAY * 1000 - j * 3600000).toISOString().replace('.000', ''))); });
+    ages.forEach((d, k) => { for (let j = 0; j < 5; j++) spread.push(row(5000 + k * 10 + j, new Date(NOW - d * DAY * 1000 + j * 3600000).toISOString().replace('.000', ''))); });
     const winSrv = mockFetch((u) => {
       const s = u.searchParams;
       const f = Number(s.get('from')); const t = Number(s.get('to'));
@@ -192,11 +192,14 @@ const client = (fetchImpl, o = {}) => createWalletClient({ apiKey: FAKE_KEY, pla
     });
     const r = see(await fetchWindow(client(winSrv), W1, { now: NOW }));
     const spans = winSrv.calls.map((c) => { const s = new URL(c.url).searchParams; return [Number(s.get('from')), Number(s.get('to'))]; });
-    check('fetch (90-day default): a wallet with swaps spread over 90 days is fully read — 3 chunks, every row, READY', r.state === 'READY' && r.rowCount === 30 && winSrv.calls.length === 3
-      && new Set(r.rows.map((x) => x.id)).size === 30);
-    check('fetch (90-day default): every request span is ≤ 30 days (the API max) and together they cover the full 90 days ending at now', spans.every(([f, t]) => t - f <= 30 * DAY && f < t)
+    check('fetch (30-day default): a wallet with swaps spread over 89 days is read only inside the window — days 1/15/29/30 in, day 31+ out, one chunk, READY', r.state === 'READY' && r.rowCount === 20 && winSrv.calls.length === 1
+      && new Set(r.rows.map((x) => x.id)).size === 20
+      && r.rows.every((x) => { const ts = Date.parse(x.attributes.block_timestamp) / 1000; return ts >= toS - 30 * DAY && ts <= toS; }));
+    check('fetch (30-day default): the single request span is exactly the 30 days ending at now (the API max, never wider)', spans.length === 1 && spans.every(([f, t]) => t - f <= 30 * DAY && f < t)
       && spans[0][1] === toS && spans[spans.length - 1][0] === toS - LOCKED.MIRROR_WINDOW_DAYS * DAY
       && Date.parse(r.window.to) - Date.parse(r.window.from) === LOCKED.MIRROR_WINDOW_DAYS * 86400000);
+    // Chunk-seam dedupe still exercised on an explicit wider window
+    // (60 days = two API-legal chunks sharing the 30-day seam second).
     const seamRow = row(6001, new Date(NOW - 30 * DAY * 1000).toISOString().replace('.000', ''));
     const seamSrv = mockFetch((u) => {
       const s = u.searchParams;
@@ -205,8 +208,8 @@ const client = (fetchImpl, o = {}) => createWalletClient({ apiKey: FAKE_KEY, pla
       const inWin = all.filter((r) => { const ts = Date.parse(r.attributes.block_timestamp) / 1000; return ts >= f && ts <= t; });
       return { status: 200, body: { data: inWin, meta: { next_cursor: null } } };
     });
-    const sr = see(await fetchWindow(client(seamSrv), W1, { now: NOW }));
-    check('fetch (90-day default): a trade on a chunk seam is returned by both chunks but kept once', sr.state === 'READY' && sr.rowCount === 3 && sr.rows.filter((x) => x.id === seamRow.id).length === 1);
+    const sr = see(await fetchWindow(client(seamSrv), W1, { now: NOW, windowDays: 60 }));
+    check('fetch (chunk seam): a trade on a chunk seam is returned by both chunks but kept once', sr.state === 'READY' && sr.rowCount === 3 && seamSrv.calls.length === 2 && sr.rows.filter((x) => x.id === seamRow.id).length === 1);
     const bigPages = [0, 1, 2].map((p) => Array.from({ length: 300 }, (_, i) => row(7000 + p * 300 + i)));
     const bigSrv = pagedServer(bigPages);
     const br = see(await fetchWindow(client(bigSrv), W1, { now: NOW }));

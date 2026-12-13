@@ -52,7 +52,7 @@ The Mirror retries on Helius **only when the CoinGecko walk read
 nothing at all** (state ERROR — e.g. a 429/500 storm). A PARTIAL
 CoinGecko report is a real report and is never re-walked. Helius rows
 are normalized into the exact CoinGecko swap shape, so pairing,
-grading, the 90-day window, the 300-swap cap, unmatched-sell counting
+grading, the 30-day window, the 300-swap cap, unmatched-sell counting
 and the before-fees label all apply identically. Swaps Helius can't
 price in USD (multi-token or unpriced pairs) are omitted and counted,
 never guessed. Helius amounts are float-derived and rounded to 9

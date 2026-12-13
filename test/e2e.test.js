@@ -2409,18 +2409,18 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('A score you can') && pageHtml.includes('win back.') &&
     pageHtml.includes('The whole market,') && pageHtml.includes('one tap from a trade.') &&
     pageHtml.includes('Born on Solana..') && pageHtml.includes('Built for those who live there too') &&
-    pageHtml.includes('See what your last 90 days say about you'));
+    pageHtml.includes('See what your last 30 days say about you'));
   check('layout: the proof strip is the preview four-stat row (flags · patterns · score · $0)',
     pageHtml.includes('<strong>11</strong><span>habit flag types') &&
     pageHtml.includes('<strong>4</strong><span>whole-history patterns') &&
     pageHtml.includes('<strong>100</strong><span>the Habit Score, out of 100 over your last 20 opens') &&
     pageHtml.includes('<strong>$0</strong><span>at risk'));
-  check('layout: the On Solana section carries Eric\'s exact intro and card copy (90 days, partnership as ambition)',
+  check('layout: the On Solana section carries Eric\'s exact intro and card copy (30 days, partnership as ambition)',
     pageHtml.includes("UvU isn't chain shopping.. We chose Solana because we believe this chain will be a foundational pillar in the world of finance in the near future. That's why the desk, the Mirror and the wallet connect are Solana-first from the first line — this product only works at the speed and price Solana runs at. The ambition on the label: launch on SOL, grow inside the ecosystem, and earn a partnership by being worth one.") &&
     pageHtml.includes('earn a partnership by being worth one') &&
     pageHtml.includes('Fast enough to catch you mid-click') &&
     pageHtml.includes('The Mirror reads Solana, natively') &&
-    pageHtml.includes('last 90 days of real Solana swaps') &&
+    pageHtml.includes('last 30 days of real Solana swaps') &&
     pageHtml.includes('Paper first, on-chain by design') &&
     pageHtml.includes('built in the open with the Superteam and hackathon community'));
   check('layout: the Market Mood section sits between What\'s Cooking and Built on Solana, with its eyebrow, headline and description',
@@ -2482,14 +2482,14 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
 
   // ---- Wallet Mirror window + P&L line (Eric, 2026-12-12) ----
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('mirror copy: the page and the app speak of the 90-day Mirror window, never the old 7 days',
-    pageHtml.includes("Mirror reads your real wallet's last 90 days of swaps") &&
-    appJs.includes('reading your last 90 days of swaps') &&
+  check('mirror copy: the page and the app speak of the 30-day Mirror window, never the old 7 days',
+    pageHtml.includes("Mirror reads your real wallet's last 30 days of swaps") &&
+    appJs.includes('reading your last 30 days of swaps') &&
     !appJs.includes('last 7 days') && !pageHtml.includes("wallet's last 7 days"));
   check('mirror report: the coverage line prints the window and the swap count on the report\'s face',
-    appJs.includes('— last 90 days · ${m.swapCount != null ? m.swapCount : \'—\'} swaps'));
+    appJs.includes('— last 30 days · ${m.swapCount != null ? m.swapCount : \'—\'} swaps'));
   check('mirror report: a capped read says plainly that it covers the newest swaps only, back to the oldest date read',
-    appJs.includes('Your last 90 days were bigger than the Mirror\'s cap — this report covers your newest') &&
+    appJs.includes('Your last 30 days were bigger than the Mirror\'s cap — this report covers your newest') &&
     appJs.includes('swaps only, back to ${new Date(m.cap.from).toLocaleDateString(\'en-US\')}'));
   check('mirror report: the realized P&L line sits beside the habit cost box, labelled before fees, with its counting basis stated',
     appJs.includes('`Realized P&L (${fees}): ${mirrorMoney(r.realized && r.realized.usd)}`') &&

@@ -15,7 +15,7 @@ const LOCKED = Object.freeze({
   MIRROR_HOP_USD_LEG: 'first',          // WQ-01 a1
   MIRROR_COST_BASIS: 'paper-desk',      // WQ-02 b
   MIRROR_PREWINDOW_MODE: 'skip',        // WQ-03 a
-  MIRROR_WINDOW_DAYS: 90,               // WQ-04 a, superseded by Eric's ruling 2026-12-12: 90 days (was 7)
+  MIRROR_WINDOW_DAYS: 30,               // WQ-04 a, superseded by Eric's rulings 2026-12-12: 30 days (was 7; briefly 90 earlier the same day)
   MIRROR_FEES_MODE: 'none',             // WQ-06 a ("before fees")
   MIRROR_MAX_ROWS: 300,                 // WQ-08 b, superseded by Eric's ruling 2026-12-12: the 300 most recent swaps (was 2000)
   MIRROR_CHALLENGE_TTL_SECONDS: 300,    // WQ-09 a (challenge only)

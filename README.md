@@ -101,7 +101,7 @@ stored server-side, and nothing here claims permanence for it.
 
 The same habit engine, pointed at a real wallet. Connect a Solana wallet
 and sign a read-only proof — no transaction, nothing moves — and the
-Mirror reconstructs up to **90 days / 300 swaps** of your actual trades
+Mirror reconstructs up to **30 days / 300 swaps** of your actual trades
 (CoinGecko onchain data, fetched server-side after the signed proof;
 if that walk reads nothing at all, a Helius parsed-events walk stands
 behind it — see [Data providers](docs/data-providers.md)), normalises
@@ -299,7 +299,7 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 - The What's Cooking panel: CoinGecko trending narratives with
   snapshot-diffed freshness labels, folded into the same app.
 - The **Wallet Mirror**: the same engine run server-side over a real
-  wallet's reconstructed swaps (90 days / 300 swaps), recognition-only,
+  wallet's reconstructed swaps (30 days / 300 swaps), recognition-only,
   with on-chain proof receipts for individual flags.
 - The **free-feed failover layer** and the **Market Mood** section:
   DexScreener, Jupiter, DeFiLlama, Helius, RugCheck and GeckoTerminal

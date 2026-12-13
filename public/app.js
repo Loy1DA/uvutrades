@@ -3589,7 +3589,7 @@ walletBtn.addEventListener('click', async () => {
 });
 
 // ---------------- Wallet Mirror (real-wallet habit report) ----------------
-// The Mirror reads the connected wallet's last 90 days of real swaps
+// The Mirror reads the connected wallet's last 30 days of real swaps
 // (server-side, from CoinGecko onchain data) and runs the same habit
 // checks as the paper desk. Proof is a signed message — read-only, no
 // transaction, nothing moves. The server holds the proof in a cookie
@@ -3715,18 +3715,18 @@ function renderMirror(j) {
   if (m.window) {
     const from = new Date(m.window.from).toLocaleDateString('en-US');
     const to = new Date(m.window.to).toLocaleDateString('en-US');
-    mirrorResults.appendChild(mirrorEl('p', 'muted small', `Window: ${from} → ${to} — last 90 days · ${m.swapCount != null ? m.swapCount : '—'} swaps` +
+    mirrorResults.appendChild(mirrorEl('p', 'muted small', `Window: ${from} → ${to} — last 30 days · ${m.swapCount != null ? m.swapCount : '—'} swaps` +
       (m.source && m.source !== 'CoinGecko' ? ` · swap history via ${m.source} (CoinGecko unavailable)` : '')));
   }
 
   if (m.reason && m.reason.code === 'WALLET_EMPTY') {
-    mirrorResults.appendChild(mirrorEl('p', 'muted', 'No trades in this window — the Mirror found no swaps for this wallet in the last 90 days.'));
+    mirrorResults.appendChild(mirrorEl('p', 'muted', 'No trades in this window — the Mirror found no swaps for this wallet in the last 30 days.'));
     return;
   }
 
   if (m.state === 'PARTIAL' && m.reason) {
     let note = 'This report is partial.';
-    if (m.reason.code === 'CAP_REACHED' && m.cap) note = `Your last 90 days were bigger than the Mirror's cap — this report covers your newest ${Number(m.cap.maxRows).toLocaleString('en-US')} swaps only, back to ${new Date(m.cap.from).toLocaleDateString('en-US')}.`;
+    if (m.reason.code === 'CAP_REACHED' && m.cap) note = `Your last 30 days were bigger than the Mirror's cap — this report covers your newest ${Number(m.cap.maxRows).toLocaleString('en-US')} swaps only, back to ${new Date(m.cap.from).toLocaleDateString('en-US')}.`;
     if (m.reason.code === 'PAGE_FAILED') note = 'Some of your swap history failed to load — this report is partial. Run it again to retry the missing pages.';
     mirrorResults.appendChild(mirrorEl('p', 'pattern-line', note));
   }
@@ -3888,7 +3888,7 @@ async function mirrorRun() {
     res = await fetch('/api/mirror/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address, message: j.message, signature: mirrorB58Encode(signature) }) });
     j = await res.json().catch(() => null);
     if (!res.ok) throw mirrorServerError(j);
-    mirrorStatus.textContent = 'Proven — reading your last 90 days of swaps…';
+    mirrorStatus.textContent = 'Proven — reading your last 30 days of swaps…';
     const poll = setInterval(async () => {
       try {
         const pr = await fetch('/api/mirror/progress');

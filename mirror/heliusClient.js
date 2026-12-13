@@ -11,7 +11,7 @@
  * The client speaks the wallet-client interface (fetchTradesPage →
  * CoinGecko-shaped rows), so fetchWindow, normalise and analyse run
  * unchanged on Helius-sourced history. Honesty rules carry over
- * identically: the same 90-day window, the same 300-row cap (one row
+ * identically: the same 30-day window, the same 300-row cap (one row
  * here is one swap tx, so the cap lands on swaps directly), unmatched
  * sells still counted by the ledger, everything before fees. The report
  * names its source in meta.source.
