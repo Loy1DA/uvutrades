@@ -1,13 +1,14 @@
 'use strict';
 /**
- * Wallet Mirror proof-receipt tests — the Zilla client and the
- * GET /api/mirror/proof route. Zero dependencies, no network: the MCP
- * portal is a mock fetch, the route is driven over a real local HTTP
- * server with a stub Zilla. Run: npm run test:proof
+ * Wallet Mirror proof-receipt tests — the direct Solana RPC proof
+ * client and the GET /api/mirror/proof route. Zero dependencies, no
+ * network: the RPC endpoints are mock fetches, the route is driven
+ * over a real local HTTP server with a stub proof client.
+ * Run: npm run test:proof
  */
 const http = require('http');
 const crypto = require('crypto');
-const { createZillaClient, isTxSignature, parseRpcBody } = require('../mirror/zilla');
+const { createTxProofClient, isTxSignature } = require('../mirror/txproof');
 const { createMirrorRoutes } = require('../mirror/routes');
 const { createWalletClient } = require('../mirror/client');
 const { MirrorError } = require('../mirror/errors');
@@ -24,33 +25,47 @@ function check(name, cond) {
 const see = (x) => { outputs.push(typeof x === 'string' ? x : JSON.stringify(x)); return x; };
 
 const SIG = '4HGgerYVpAzFtHoyKLeCAFVXxHFbCtNN2j4pdG4yuqhtxmqi7hq3JB7MkHWrghQ4vZ4LACmDamkBurBmBZDBkFvy'; // a real signature (a launch tx)
-const TX_VIEW = {
-  signature: SIG, source: 'fleet RPC', status: 'success', error: null,
-  slot: 478046833, blockTime: 1796531317, feeLamports: 33244, feeSol: 0.000033244,
-  instructionCount: 5, accountKeys: ['A'.repeat(44), 'B'.repeat(44)],
+// A realistic jsonParsed getTransaction result: fee 33244 lamports,
+// 3 top-level instructions + 2 inner = 5, no error.
+const TX_RESULT = {
+  slot: 478046833,
+  blockTime: 1796531317,
+  version: 0,
+  meta: {
+    fee: 33244,
+    err: null,
+    innerInstructions: [{ index: 0, instructions: [{ programId: 'X' }, { programId: 'Y' }] }],
+    logMessages: ['Program log: should never reach the proof'],
+    preBalances: [1000000],
+    postBalances: [966756],
+  },
+  transaction: {
+    signatures: [SIG],
+    message: {
+      accountKeys: [{ pubkey: 'A'.repeat(32) }, { pubkey: 'B'.repeat(32) }],
+      instructions: [{ programId: 'P1' }, { programId: 'P2' }, { programId: 'P3' }],
+      recentBlockhash: 'C'.repeat(32),
+    },
+  },
 };
+const EP_A = { url: 'https://rpc-a.invalid', label: 'Solana RPC (A)' };
+const EP_B = { url: 'https://rpc-b.invalid', label: 'Solana RPC (B)' };
 
-// ---- mock MCP portal ----------------------------------------------------
-function mockPortal({ sse = false, toolError = false } = {}) {
+// ---- mock Solana RPC endpoints -------------------------------------------
+// behaviour per URL: { result } answers it, { http: N } answers that
+// status, { rpcError: true } answers a JSON-RPC error, { down: true }
+// throws like a network failure.
+function mockRpc(behaviour) {
   const calls = [];
   const fn = async (url, init) => {
     const body = JSON.parse(init.body);
     calls.push({ url, init, body });
-    const headers = { get: (n) => (n.toLowerCase() === 'mcp-session-id' && body.method === 'initialize' ? 'sess-1' : null) };
-    if (body.method === 'initialize') {
-      return { ok: true, status: 200, headers, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-03-26' } }) };
-    }
-    if (body.method === 'notifications/initialized') {
-      return { ok: true, status: 202, headers, text: async () => '' };
-    }
-    if (body.method === 'tools/call') {
-      const result = toolError
-        ? { isError: true, content: [{ type: 'text', text: 'upstream broke' }] }
-        : { content: [{ type: 'text', text: JSON.stringify(TX_VIEW) }] };
-      const payload = JSON.stringify({ jsonrpc: '2.0', id: 2, result });
-      return { ok: true, status: 200, headers, text: async () => (sse ? `event: message\ndata: ${payload}\n\n` : payload) };
-    }
-    throw new Error(`unexpected method ${body.method}`);
+    const b = behaviour[url];
+    if (!b) throw new Error(`no mock for ${url}`);
+    if (b.down) throw new Error('socket hangup');
+    if (b.http) return { ok: false, status: b.http, json: async () => ({}) };
+    if (b.rpcError) return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'mock rpc error' } }) };
+    return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: 1, result: 'result' in b ? b.result : TX_RESULT }) };
   };
   fn.calls = calls;
   return fn;
@@ -71,48 +86,74 @@ function keypair() {
 }
 
 (async () => {
-  console.log('\nZilla client: handshake, trim, cache');
+  console.log('\nRPC proof client: lookup, trim, failover, cache');
   {
-    const portal = mockPortal();
-    const z = createZillaClient({ fetchImpl: portal });
+    const rpc = mockRpc({ [EP_A.url]: {} });
+    const z = createTxProofClient({ endpoints: [EP_A], fetchImpl: rpc });
     const p = see(await z.getTransaction(SIG));
     check('proof carries the trimmed fields', p.signature === SIG && p.status === 'success' && p.slot === 478046833 && p.blockTime === 1796531317 && p.feeSol === 0.000033244 && p.instructionCount === 5);
-    check('proof drops the bulky fields (no accountKeys, no lamports)', !('accountKeys' in p) && !('feeLamports' in p) && !('source' in p));
-    const methods = portal.calls.map((c) => c.body.method);
-    check('handshake runs initialize before tools/call', methods[0] === 'initialize' && methods[methods.length - 1] === 'tools/call');
-    const callReq = portal.calls.find((c) => c.body.method === 'tools/call');
-    check('tools/call names the Zilla tool and the signature, with the session header', callReq.body.params.name === 'zilla_zilla_get_transaction' && callReq.body.params.arguments.signature === SIG && callReq.init.headers['mcp-session-id'] === 'sess-1');
-    const before = portal.calls.length;
+    check('proof drops the bulky fields (no transaction/meta/logMessages)', !('transaction' in p) && !('meta' in p) && !('logMessages' in p) && !('accountKeys' in p));
+    const call = rpc.calls[0];
+    check('the lookup is a getTransaction for the signature, jsonParsed', call.url === EP_A.url && call.body.method === 'getTransaction' && call.body.params[0] === SIG && call.body.params[1].encoding === 'jsonParsed');
+    const before = rpc.calls.length;
     const p2 = await z.getTransaction(SIG);
-    check('second read is a cache hit — no new portal calls', portal.calls.length === before && p2 === p);
+    check('second read is a cache hit — no new RPC calls', rpc.calls.length === before && p2 === p);
   }
   {
-    const z = createZillaClient({ fetchImpl: mockPortal({ sse: true }) });
+    const failedTx = JSON.parse(JSON.stringify(TX_RESULT));
+    failedTx.meta.err = { InstructionError: [0, 'Custom'] };
+    const z = createTxProofClient({ endpoints: [EP_A], fetchImpl: mockRpc({ [EP_A.url]: { result: failedTx } }) });
     const p = await z.getTransaction(SIG);
-    check('an SSE-framed answer parses to the same proof', p.slot === 478046833 && p.status === 'success');
-    check('parseRpcBody takes the last data: line', parseRpcBody('data: {"a":1}\ndata: {"a":2}\n').a === 2);
+    check('a transaction with meta.err reads as status "failed"', p.status === 'failed' && p.slot === 478046833);
   }
   {
-    const z = createZillaClient({ fetchImpl: mockPortal({ toolError: true }) });
+    const rpc = mockRpc({ [EP_A.url]: { result: null }, [EP_B.url]: {} });
+    const z = createTxProofClient({ endpoints: [EP_A, EP_B], fetchImpl: rpc });
     let err = null;
     try { await z.getTransaction(SIG); } catch (e) { err = e; }
-    check('a tool error becomes PROOF_UNAVAILABLE, never a raw leak', err instanceof MirrorError && err.code === 'PROOF_UNAVAILABLE' && !/upstream broke/.test(err.reason || '') && !/CoinGecko/.test(err.reason || ''));
+    check('a null result is PROOF_NOT_FOUND', err instanceof MirrorError && err.code === 'PROOF_NOT_FOUND');
+    check('a healthy endpoint\'s null is authoritative — no failover on not-found', rpc.calls.length === 1 && rpc.calls[0].url === EP_A.url);
   }
   {
-    const portal = mockPortal();
-    const z = createZillaClient({ fetchImpl: portal });
+    const rpc = mockRpc({ [EP_A.url]: { http: 500 }, [EP_B.url]: {} });
+    const z = createTxProofClient({ endpoints: [EP_A, EP_B], fetchImpl: rpc });
+    const p = await z.getTransaction(SIG);
+    check('an HTTP failure on the first endpoint fails over to the second', p.slot === 478046833 && rpc.calls.map((c) => c.url).join() === `${EP_A.url},${EP_B.url}`);
+  }
+  {
+    const rpc = mockRpc({ [EP_A.url]: { down: true }, [EP_B.url]: {} });
+    const z = createTxProofClient({ endpoints: [EP_A, EP_B], fetchImpl: rpc });
+    const p = await z.getTransaction(SIG);
+    check('a network failure on the first endpoint fails over to the second', p.status === 'success' && rpc.calls.length === 2);
+  }
+  {
+    const rpc = mockRpc({ [EP_A.url]: { rpcError: true }, [EP_B.url]: { rpcError: true } });
+    const z = createTxProofClient({ endpoints: [EP_A, EP_B], fetchImpl: rpc });
+    let err = null;
+    try { await z.getTransaction(SIG); } catch (e) { err = e; }
+    check('RPC errors on every endpoint become PROOF_UNAVAILABLE with a clean reason', err instanceof MirrorError && err.code === 'PROOF_UNAVAILABLE' && !/rpc-[ab]\.invalid/.test(err.reason || '') && !/CoinGecko/.test(err.reason || '') && !/mock rpc error/.test(err.reason || ''));
+  }
+  {
+    const z = createTxProofClient({ endpoints: [EP_A, EP_B], fetchImpl: mockRpc({ [EP_A.url]: { down: true }, [EP_B.url]: { http: 503 } }) });
+    let err = null;
+    try { await z.getTransaction(SIG); } catch (e) { err = e; }
+    check('all endpoints down → PROOF_UNAVAILABLE, never a raw leak', err instanceof MirrorError && err.code === 'PROOF_UNAVAILABLE' && !/socket hangup/.test(err.reason || ''));
+  }
+  {
+    const rpc = mockRpc({ [EP_A.url]: {} });
+    const z = createTxProofClient({ endpoints: [EP_A], fetchImpl: rpc });
     let err = null;
     try { await z.getTransaction('not-a-signature'); } catch (e) { err = e; }
-    check('a malformed signature is BAD_REQUEST before any fetch', err instanceof MirrorError && err.code === 'BAD_REQUEST' && portal.calls.length === 0);
+    check('a malformed signature is BAD_REQUEST before any fetch', err instanceof MirrorError && err.code === 'BAD_REQUEST' && rpc.calls.length === 0);
     check('isTxSignature: a wallet address is not a signature', isTxSignature(SIG) === true && isTxSignature('So11111111111111111111111111111111111111112') === false && isTxSignature('') === false && isTxSignature(null) === false);
   }
 
   console.log('\nProof route: gated, validated, display-only');
   const ERR_SHAPE = (j) => Object.keys(j).length === 1 && j.error && Object.keys(j.error).sort().join() === 'code,reason';
-  function startRoutes(zilla) {
+  function startRoutes(txproof) {
     const routes = createMirrorRoutes({
       client: createWalletClient({ apiKey: 'CG-TESTKEY-proof', plan: 'pro', fetchImpl: async () => { throw new Error('CoinGecko must not be called by the proof route'); } }),
-      zilla,
+      txproof,
       domain: 'paper-desk.test',
     });
     const srv = http.createServer((req, res) => routes.handle(req, res, new URL(req.url, 'http://x')));
@@ -139,17 +180,25 @@ function keypair() {
     check('no proof cookie → 401 NOT_PROVEN in the standard error shape', noAuth.status === 401 && noAuth.json.error.code === 'NOT_PROVEN' && ERR_SHAPE(noAuth.json) && seen.length === 0);
     const cookie = await prove(keypair());
     const bad = await req('GET', `${ROUTES.txproof}?signature=nope`, { cookie });
-    check('proven + malformed signature → 400 BAD_REQUEST, Zilla untouched', bad.status === 400 && bad.json.error.code === 'BAD_REQUEST' && seen.length === 0);
+    check('proven + malformed signature → 400 BAD_REQUEST, proof client untouched', bad.status === 400 && bad.json.error.code === 'BAD_REQUEST' && seen.length === 0);
     const good = await req('GET', `${ROUTES.txproof}?signature=${SIG}`, { cookie });
     check('proven + real signature → 200 with the trimmed proof', good.status === 200 && good.json.slot === 478046833 && good.json.status === 'success' && seen.join() === SIG);
     close();
   }
   {
-    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE', 'proof source unreachable'); } };
+    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_NOT_FOUND'); } };
+    const { req, prove, close } = await startRoutes(stub);
+    const cookie = await prove(keypair());
+    const missing = await req('GET', `${ROUTES.txproof}?signature=${SIG}`, { cookie });
+    check('unknown signature → 404 PROOF_NOT_FOUND in the standard shape', missing.status === 404 && missing.json.error.code === 'PROOF_NOT_FOUND' && ERR_SHAPE(missing.json));
+    close();
+  }
+  {
+    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE', 'Solana RPC unreachable'); } };
     const { req, prove, close } = await startRoutes(stub);
     const cookie = await prove(keypair());
     const down = await req('GET', `${ROUTES.txproof}?signature=${SIG}`, { cookie });
-    check('portal down → 502 PROOF_UNAVAILABLE in the standard shape (the flag itself is unaffected)', down.status === 502 && down.json.error.code === 'PROOF_UNAVAILABLE' && ERR_SHAPE(down.json) && !/CoinGecko/.test(down.json.error.reason));
+    check('RPC down → 502 PROOF_UNAVAILABLE in the standard shape (the flag itself is unaffected)', down.status === 502 && down.json.error.code === 'PROOF_UNAVAILABLE' && ERR_SHAPE(down.json) && !/CoinGecko/.test(down.json.error.reason));
     close();
   }
 

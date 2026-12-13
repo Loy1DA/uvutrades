@@ -115,7 +115,8 @@ data, with the reason — never silently shown as clean. Paper trades
 proved the engine; the Mirror runs it on the trades you really made.
 Every flag receipt also carries
 a Proof button: it fetches that trade's actual on-chain record — status,
-slot and block time, via Zilla on the Clawd Compute portal — so anyone
+slot and block time, directly from the Solana network through our own
+RPC providers (the public mainnet RPC, with Helius as a fallback) — so anyone
 can check a flag against the chain itself instead of taking the engine's
 word for it. Proof is display-only and never affects the analysis.
 
@@ -320,14 +321,14 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 ## Testing
 
-**788 checks, all passing**, in six zero-dependency suites:
+**792 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
 | Desk end-to-end | 447 | `npm test` |
 | Mirror (API + service) | 87 | `npm run test:mirror` |
 | Mirror engine | 146 | `node test/mirror-engine.test.js` |
-| Mirror proof receipts | 17 | `npm run test:proof` |
+| Mirror proof receipts | 21 | `npm run test:proof` |
 | Calibration | 28 | `npm run test:calibration` |
 | Data feeds / failover | 63 | `npm run test:feeds` |
 

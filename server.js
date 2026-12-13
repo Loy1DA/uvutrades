@@ -623,6 +623,9 @@ const mirrorRoutes = createMirrorRoutes({
   // can be exercised locally. Never set in production.
   ...(FORCE.has('mirror') ? { client: createWalletClient({ apiKey: '', plan: 'pro' }) } : {}),
   heliusClient,
+  // Proof receipts read the chain through the same RPC endpoints (and
+  // the same keyed Helius fallback) as the chain-status strip.
+  solanaEndpoints: SOLANA_ENDPOINTS,
 });
 const MIRROR_PREFIX = require('./mirror/api').ROUTES.prefix;
 

@@ -18,7 +18,7 @@ const { MirrorError } = require('./errors');
 const { createProofStore } = require('./proof');
 const { createMirrorService, CancelledError } = require('./service');
 const { createWalletClient } = require('./client');
-const { createZillaClient, isTxSignature } = require('./zilla');
+const { createTxProofClient, isTxSignature } = require('./txproof');
 const { ROUTES, COOKIE, BODY } = require('./api');
 // §11.6. TOO_BUSY_CAP is not a wire code (the cap is meta.reason CAP_REACHED).
 const STATUS = {
@@ -69,7 +69,12 @@ function readJson(req, limit = 4096) {
   });
 }
 
-function createMirrorRoutes({ client = createWalletClient(), heliusClient = null, zilla = createZillaClient(), now = () => Date.now(), domain = process.env.MIRROR_SITE_DOMAIN || '' } = {}) {
+function createMirrorRoutes({ client = createWalletClient(), heliusClient = null, txproof = null, solanaEndpoints = undefined, now = () => Date.now(), domain = process.env.MIRROR_SITE_DOMAIN || '' } = {}) {
+  // Proof receipts read the chain directly through the server's own
+  // Solana RPC endpoints (server.js passes SOLANA_ENDPOINTS, incl. the
+  // keyed Helius fallback); the client defaults to the public mainnet
+  // RPC when no endpoints are handed in.
+  const txProof = txproof || createTxProofClient(solanaEndpoints ? { endpoints: solanaEndpoints } : {});
   const service = createMirrorService({ client, fallbackClient: heliusClient, now });
   // Expiry: last-disconnect only. Wallet switch: always clear the old wallet's
   // cache, abort its walk only when no other live proof remains (§11.17 V-2).
@@ -148,7 +153,7 @@ function createMirrorRoutes({ client = createWalletClient(), heliusClient = null
         const sig = url.searchParams.get('signature');
         if (!isTxSignature(sig)) return fail(res, new MirrorError('BAD_REQUEST', 'a transaction signature is required'));
         try {
-          return send(res, 200, await zilla.getTransaction(sig));
+          return send(res, 200, await txProof.getTransaction(sig));
         } catch (err) {
           return fail(res, err);
         }
