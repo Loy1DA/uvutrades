@@ -270,6 +270,11 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 .mirror-proof-btn:disabled { opacity: .5; cursor: wait; }
 .mirror-proof-out a { color: #ff9435; }
 
+/* ---------- where this goes ---------- */
+.vision-intro { max-width: 760px; font-size: .98rem; line-height: 1.65; }
+.vision-list { max-width: 760px; }
+.vision-close { margin: 1.1rem 0 0; font-style: italic; color: var(--muted); line-height: 1.55; }
+
 /* ---------- closing cta & footer ---------- */
 .cta { text-align: center; padding: 1.5rem 1rem .5rem; }
 .cta .section-title { font-size: 2rem; }

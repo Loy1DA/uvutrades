@@ -2430,6 +2430,17 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('>Market Mood</p>') && pageHtml.includes("The market's mood,") &&
     pageHtml.includes('Sentiment is the weather your worst habits happen in') &&
     pageHtml.includes('Extreme Fear') && pageHtml.includes('Extreme Greed'));
+  check('layout: the Where this goes vision section sits between Built on Solana and the closing CTA, with Eric\'s exact approved copy',
+    pageHtml.indexOf('id="solana"') !== -1 &&
+    pageHtml.indexOf('id="solana"') < pageHtml.indexOf('id="vision"') &&
+    pageHtml.indexOf('id="vision"') < pageHtml.indexOf('<section class="cta">') &&
+    pageHtml.includes('>Where this goes</h2>') &&
+    pageHtml.includes('The desk is the first room, not the whole house.') &&
+    pageHtml.includes('<strong>Seasons</strong> — fixed windows graded by the same engine, so your habits get judged across a season, not just a session.') &&
+    pageHtml.includes('<strong>Deeper grading</strong> — provisional grades while a position is young, receipts you can contest, and a grade for how you respond to a warning, not just whether you saw it.') &&
+    pageHtml.includes('<strong>Proof you can check</strong> — decision-log hashes anchored on Solana, so a Habit Report can be verified instead of believed.') &&
+    pageHtml.includes('<strong>A report worth posting</strong> — your Habit Report as a card built to be shared.') &&
+    pageHtml.includes('<p class="vision-close">In the works. No dates, no promises — the desk comes first.</p>'));
   check('layout: the old one-line mood readout is gone from the desk — the section supersedes it',
     !pageHtml.includes('id="market-mood"'));
   const stylesCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'), 'utf8');

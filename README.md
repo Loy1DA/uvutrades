@@ -311,11 +311,11 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 ## Testing
 
-**766 checks, all passing**, in six zero-dependency suites:
+**767 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
-| Desk end-to-end | 429 | `npm test` |
+| Desk end-to-end | 430 | `npm test` |
 | Mirror (API + service) | 86 | `npm run test:mirror` |
 | Mirror engine | 146 | `node test/mirror-engine.test.js` |
 | Mirror proof receipts | 14 | `npm run test:proof` |
