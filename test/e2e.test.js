@@ -2470,7 +2470,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('Your next trade already told on you, <span class="grad">fix it before it happens.</span>') &&
     pageHtml.includes('Open the live desk') &&
     pageHtml.includes('Watch the 3-minute demo') &&
-    pageHtml.includes('https://www.youtube.com/watch?v=62AaZcCwQYA') &&
+    pageHtml.includes('https://www.youtube.com/watch?v=9OR4aj1e778') &&
     pageHtml.includes('Free · paper trading only · not financial advice'));
   check('layout: the teaser line sits verbatim directly beneath the closing headline, and no teaser block remains beneath the fine print',
     pageHtml.includes("iT's always you vs you....... or is IT?") &&
