@@ -2430,11 +2430,15 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('>Market Mood</p>') && pageHtml.includes("The market's mood,") &&
     pageHtml.includes('Sentiment is the weather your worst habits happen in') &&
     pageHtml.includes('Extreme Fear') && pageHtml.includes('Extreme Greed'));
-  check('layout: the Where this goes vision section sits between Built on Solana and the closing CTA, with Eric\'s exact approved copy',
+  check('layout: the Where this goes vision block sits INSIDE the Built on Solana panel (after its cards, before the closing CTA), in the panel\'s kicker-and-cards language, with Eric\'s exact approved copy',
     pageHtml.indexOf('id="solana"') !== -1 &&
     pageHtml.indexOf('id="solana"') < pageHtml.indexOf('id="vision"') &&
+    pageHtml.indexOf('The Launch') < pageHtml.indexOf('id="vision"') &&
+    pageHtml.indexOf('id="vision"') < pageHtml.indexOf('id="solana-strip"') &&
     pageHtml.indexOf('id="vision"') < pageHtml.indexOf('<section class="cta">') &&
-    pageHtml.includes('>Where this goes</h2>') &&
+    !pageHtml.includes('vision-section') && !pageHtml.includes('feature-bullets vision-list') &&
+    pageHtml.includes('<p class="kicker">Where this goes</p>') &&
+    pageHtml.includes('class="solana-point vision-point"') &&
     pageHtml.includes('The desk is the first room, not the whole house.') &&
     pageHtml.includes('<strong>Seasons</strong> — fixed windows graded by the same engine, so your habits get judged across a season, not just a session.') &&
     pageHtml.includes('<strong>Deeper grading</strong> — provisional grades while a position is young, receipts you can contest, and a grade for how you respond to a warning, not just whether you saw it.') &&

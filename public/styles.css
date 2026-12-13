@@ -270,9 +270,13 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 .mirror-proof-btn:disabled { opacity: .5; cursor: wait; }
 .mirror-proof-out a { color: #ff9435; }
 
-/* ---------- where this goes ---------- */
+/* ---------- where this goes (inside the built-on-solana panel) ---------- */
+.vision-block { margin-top: 1.9rem; }
 .vision-intro { max-width: 760px; font-size: .98rem; line-height: 1.65; }
-.vision-list { max-width: 760px; }
+.vision-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1.4rem; margin-top: .6rem; }
+.vision-grid .solana-point:nth-child(even)::before { background: var(--solana); }
+.vision-point p { color: var(--muted); }
+.vision-point strong { color: var(--text); }
 .vision-close { margin: 1.1rem 0 0; font-style: italic; color: var(--muted); line-height: 1.55; }
 
 /* ---------- closing cta & footer ---------- */
@@ -305,6 +309,7 @@ footer { border-top: 1px solid var(--line); padding: 1rem 1.5rem 2rem; color: va
   .hero { grid-template-columns: 1fr; }
   .hero-title { font-size: 2.1rem; }
   .solana-grid { grid-template-columns: 1fr; }
+  .vision-grid { grid-template-columns: 1fr; }
   .feature-grid { grid-template-columns: 1fr; }
   .proof-strip { grid-template-columns: repeat(2, 1fr); }
   .hero-score { flex-direction: column; align-items: flex-start; }
