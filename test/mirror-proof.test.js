@@ -150,8 +150,8 @@ function keypair() {
 
   console.log('\nProof route: gated, validated, display-only');
   const ERR_SHAPE = (j) => Object.keys(j).length === 1 && j.error && Object.keys(j.error).sort().join() === 'code,reason';
-  function startRoutes(txproof) {
-    const routes = createMirrorRoutes({
+  function startRoutes(txproof, factory = createMirrorRoutes) {
+    const routes = factory({
       client: createWalletClient({ apiKey: 'CG-TESTKEY-proof', plan: 'pro', fetchImpl: async () => { throw new Error('CoinGecko must not be called by the proof route'); } }),
       txproof,
       domain: 'paper-desk.test',
@@ -169,7 +169,7 @@ function keypair() {
         const v = await req('POST', ROUTES.verify, { body: { address: kp.address, message: ch.json.message, signature: kp.sign(ch.json.message) } });
         return v.setCookie.split(';')[0];
       };
-      r({ srv, req, prove, close: () => srv.close() });
+      r({ srv, req, prove, routes, close: () => srv.close() });
     }));
   }
   {
@@ -202,33 +202,108 @@ function keypair() {
     close();
   }
 
-  console.log('\nChallenge limiter keys on the trusted hop (Audit46 N-A); oversized bodies get a clean 400 (A2)');
-  {
-    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE'); } };
-    const { req, close } = await startRoutes(stub);
-    // Rotating spoofed FIRST X-Forwarded-For entries behind one trusted
-    // last hop must not reset the budget: the limiter keys on the last
-    // entry (the hop the nearest proxy appended), never the first.
-    const TRUSTED = '198.51.100.23';
+  console.log('\nChallenge limiter keys on the real client (Audit47 A1); oversized bodies get a clean 400 (A2)');
+  const flood = async (req, headers, n = 250) => {
     let okCount = 0;
     let limited = null;
-    for (let i = 0; i < 250 && !limited; i++) {
+    for (let i = 0; i < n && !limited; i++) {
       const r = await req('POST', ROUTES.challenge, {
         body: { address: b58(crypto.randomBytes(32)) },
-        headers: { 'x-forwarded-for': `10.0.0.${i % 250}, ${TRUSTED}` },
+        headers: typeof headers === 'function' ? headers(i) : headers,
       });
       if (r.status === 200) okCount += 1;
       else if (r.status === 429 && r.json.error && r.json.error.code === 'CHALLENGE_RATE_LIMITED') limited = r;
     }
-    check('challenge limiter: rotating spoofed first XFF entries does not reset the per-IP limit (429 after exactly 120)',
+    return { okCount, limited };
+  };
+  {
+    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE'); } };
+    const { req, close } = await startRoutes(stub);
+    // The REAL production chain: [client-supplied junk…, the real
+    // client IP Cloudflare appended, Render's rotating edge hop].
+    // Rotating the junk AND the edge hop must not reset the budget —
+    // the key is the entry just before the last hop.
+    const REAL = '198.51.100.23';
+    const { okCount, limited } = await flood(req, (i) => ({
+      'x-forwarded-for': `10.0.0.${i % 250}, ${REAL}, 172.16.0.${i % 250}`,
+    }));
+    check('challenge limiter: the real chain (rotating junk + rotating edge hop) still limits on the CF-appended IP (429 after exactly 120)',
       Boolean(limited) && okCount === 120);
     const other = await req('POST', ROUTES.challenge, {
       body: { address: b58(crypto.randomBytes(32)) },
-      headers: { 'x-forwarded-for': '10.9.9.9, 198.51.100.24' },
+      headers: { 'x-forwarded-for': '10.9.9.9, 198.51.100.24, 172.16.0.99' },
     });
-    check('challenge limiter: a different trusted last hop keeps its own budget', other.status === 200);
-    const plain = await req('POST', ROUTES.challenge, { body: { address: b58(crypto.randomBytes(32)) } });
-    check('challenge limiter: the normal no-XFF flow is unaffected', plain.status === 200);
+    check('challenge limiter: a different real client behind the same edge keeps its own budget', other.status === 200);
+    close();
+  }
+  {
+    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE'); } };
+    const { req, close } = await startRoutes(stub);
+    // CF-Connecting-IP wins over the whole XFF chain: rotate the
+    // second-to-last XFF entry freely — the budget follows the CF
+    // header, which Cloudflare overwrites and a client cannot forge.
+    const { okCount, limited } = await flood(req, (i) => ({
+      'cf-connecting-ip': '203.0.113.10',
+      'x-forwarded-for': `10.1.0.${i % 250}, 192.0.2.${i % 250}, 172.16.1.1`,
+    }));
+    check('challenge limiter: CF-Connecting-IP takes precedence over XFF (429 after exactly 120 despite rotating XFF)',
+      Boolean(limited) && okCount === 120);
+    const other = await req('POST', ROUTES.challenge, {
+      body: { address: b58(crypto.randomBytes(32)) },
+      headers: { 'cf-connecting-ip': '203.0.113.11', 'x-forwarded-for': '192.0.2.1, 172.16.1.1' },
+    });
+    check('challenge limiter: a different CF-Connecting-IP keeps its own budget', other.status === 200);
+    close();
+  }
+  {
+    // No proxy headers at all: the key is the socket address. A fresh
+    // module instance gives this block its own limiter map, so the
+    // shared socket budget used by the flood test below is untouched.
+    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE'); } };
+    delete require.cache[require.resolve('../mirror/routes')];
+    const { createMirrorRoutes: freshRoutes } = require('../mirror/routes');
+    const { req, close } = await startRoutes(stub, freshRoutes);
+    const { okCount, limited } = await flood(req, undefined);
+    check('challenge limiter: headerless traffic keys on the socket address (429 after exactly 120)',
+      Boolean(limited) && okCount === 120);
+    close();
+  }
+  {
+    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE'); } };
+    const { req, close } = await startRoutes(stub);
+    // Normalisation: the IPv4-mapped spelling and the plain spelling
+    // of one address are one budget.
+    const a = await flood(req, { 'cf-connecting-ip': '::ffff:198.51.100.77' });
+    const mapped = await req('POST', ROUTES.challenge, {
+      body: { address: b58(crypto.randomBytes(32)) },
+      headers: { 'cf-connecting-ip': '198.51.100.77' },
+    });
+    check('challenge limiter: ::ffff:198.51.100.77 and 198.51.100.77 share one budget',
+      Boolean(a.limited) && a.okCount === 120 && mapped.status === 429);
+    // IPv6 case and compression are one budget too.
+    const b = await flood(req, { 'cf-connecting-ip': '2001:DB8::1' });
+    const expanded = await req('POST', ROUTES.challenge, {
+      body: { address: b58(crypto.randomBytes(32)) },
+      headers: { 'cf-connecting-ip': '2001:0db8:0000:0000:0000:0000:0000:0001' },
+    });
+    check('challenge limiter: 2001:DB8::1 and its expanded lowercase form share one budget',
+      Boolean(b.limited) && b.okCount === 120 && expanded.status === 429);
+    close();
+  }
+  {
+    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE'); } };
+    const { req, routes, close } = await startRoutes(stub);
+    // The limiter map is hard-capped inside a window: seed it past the
+    // cap with live (unexpired) keys, then a brand-new client must
+    // still be served — the oldest windows are evicted to make room.
+    const t0 = Date.now();
+    for (let i = 0; i < 5000; i++) routes._challengeHits.set(`2001:0db9:0000:0000:0000:0000:0000:${i.toString(16).padStart(4, '0')}`, { count: 1, windowStart: t0 + i });
+    const fresh = await req('POST', ROUTES.challenge, {
+      body: { address: b58(crypto.randomBytes(32)) },
+      headers: { 'cf-connecting-ip': '203.0.113.200' },
+    });
+    check('challenge limiter: the key map stays at its hard cap and still serves a new client (oldest evicted)',
+      fresh.status === 200 && routes._challengeHits.size <= 4096);
     close();
   }
   {

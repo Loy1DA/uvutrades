@@ -321,14 +321,14 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 ## Testing
 
-**796 checks, all passing**, in six zero-dependency suites:
+**801 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
 | Desk end-to-end | 447 | `npm test` |
 | Mirror (API + service) | 87 | `npm run test:mirror` |
 | Mirror engine | 146 | `node test/mirror-engine.test.js` |
-| Mirror proof receipts | 25 | `npm run test:proof` |
+| Mirror proof receipts | 30 | `npm run test:proof` |
 | Calibration | 28 | `npm run test:calibration` |
 | Data feeds / failover | 63 | `npm run test:feeds` |
 

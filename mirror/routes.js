@@ -7,12 +7,15 @@
  * {error:{code,reason}}.
  *
  *   POST /api/mirror/challenge {address}                 → {message, expiresAt}
+ *        (429 CHALLENGE_RATE_LIMITED past the per-IP budget: 120 per 10 min)
  *   POST /api/mirror/verify    {address, message, signature(base58)} → {address, expiresAt} + cookie
  *   GET  /api/mirror/session                             → {proven, address?, expiresAt?}  (always 200)
  *   POST /api/mirror/logout                              → {ok:true} + clearing cookie
  *   GET  /api/mirror/report                              → {analysis, meta}   (proof)
  *   GET  /api/mirror/progress                            → {fetching, pages, rows}   (proof)
+ *   GET  /api/mirror/proof?signature=…                   → {signature, status, slot, blockTime, feeSol, instructionCount}   (proof)
  */
+const net = require('net');
 const { LOCKED } = require('./config');
 const { MirrorError } = require('./errors');
 const { createProofStore } = require('./proof');
@@ -31,28 +34,77 @@ const STATUS = {
 
 // Challenge issuance is unauthenticated, so it carries a per-IP
 // budget (Audit45 S7): CHALLENGE_IP_LIMIT requests per window per
-// connection. The proof store separately caps per-address and global
+// client IP. The proof store separately caps per-address and global
 // challenge counts, so neither memory nor patience is unbounded.
 const CHALLENGE_IP_LIMIT = 120;
 const CHALLENGE_IP_WINDOW_MS = 10 * 60 * 1000;
+const CHALLENGE_IP_MAP_CAP = 4096; // hard cap on live limiter keys
 const challengeHits = new Map(); // ip -> { count, windowStart }
-// Client IP for the limiter: the LAST X-Forwarded-For entry — the hop
-// appended by the nearest trusted proxy (Render). The first entry is
-// client-supplied and spoofable; keying on it let anyone reset the
-// limit at will by rotating fake values (Audit46 N-A). With no XFF
-// header at all, the socket address is the client (local / direct).
+
+// Canonical limiter key: one budget per real client, however the
+// address is spelled (Audit47 A1). An IPv4-mapped IPv6 loses its
+// ::ffff: prefix, IPv6 is lowercased and expanded to full form, so
+// 2001:DB8::1 and 2001:0db8::0001 share a budget.
+function normalizeIp(raw) {
+  let s = String(raw || '').trim().toLowerCase();
+  if (s.startsWith('::ffff:')) s = s.slice('::ffff:'.length);
+  const pct = s.indexOf('%');
+  if (pct >= 0) s = s.slice(0, pct); // a zone id does not make a different client
+  const v = net.isIP(s);
+  if (v === 4) return s.split('.').map((o) => String(Number(o))).join('.');
+  if (v === 6) {
+    const halves = s.split('::');
+    let groups;
+    if (halves.length === 2) {
+      const left = halves[0] ? halves[0].split(':') : [];
+      const right = halves[1] ? halves[1].split(':') : [];
+      groups = [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
+    } else {
+      groups = s.split(':');
+    }
+    if (groups.length === 8) return groups.map((g) => g.padStart(4, '0')).join(':');
+  }
+  return s; // not a parseable IP — key on the literal string
+}
+
+// Client IP for the limiter (Audit47 A1). The production chain is
+// client → Cloudflare → Render → this server, and Render appends its
+// connecting peer — a Cloudflare edge IP drawn from a small rotating
+// pool — as the LAST X-Forwarded-For hop. Keying on that last hop
+// (the Audit46 fix) pooled every visitor behind an edge into one
+// shared budget and handed a rotating attacker several budgets.
+// Precedence:
+//   1. CF-Connecting-IP — Cloudflare sets/overwrites it with the real
+//      client IP; a client cannot forge it through Cloudflare.
+//   2. The XFF entry just before the last hop — the address
+//      Cloudflare appended for the real client, ahead of Render's
+//      edge hop. Client-supplied entries sit earlier in the chain and
+//      cannot reach this position.
+//   3. The socket address (local / direct traffic, no proxy chain).
 function clientIp(req) {
+  const cf = String(req.headers['cf-connecting-ip'] || '').split(',')[0].trim();
+  if (cf) return normalizeIp(cf);
   const hops = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (hops.length) return hops[hops.length - 1];
-  return (req.socket && req.socket.remoteAddress) || 'unknown';
+  if (hops.length >= 2) return normalizeIp(hops[hops.length - 2]);
+  return normalizeIp((req.socket && req.socket.remoteAddress) || 'unknown');
 }
 function challengeRateExceeded(ip, t) {
   const rec = challengeHits.get(ip);
   if (!rec || t - rec.windowStart >= CHALLENGE_IP_WINDOW_MS) {
-    challengeHits.set(ip, { count: 1, windowStart: t });
-    if (challengeHits.size > 4096) { // keep the limiter's own map bounded too
+    if (!rec) {
+      // New key: sweep expired entries first (an IP is not held past
+      // its window), then, if the map is still at its hard cap, evict
+      // the oldest windows first — the map stays bounded even inside
+      // a window (Audit47 A1 note), like the challenge store's caps.
       for (const [k, v] of challengeHits) if (t - v.windowStart >= CHALLENGE_IP_WINDOW_MS) challengeHits.delete(k);
+      while (challengeHits.size >= CHALLENGE_IP_MAP_CAP) {
+        let oldestKey = null; let oldestStart = Infinity;
+        for (const [k, v] of challengeHits) if (v.windowStart < oldestStart) { oldestStart = v.windowStart; oldestKey = k; }
+        if (oldestKey === null) break;
+        challengeHits.delete(oldestKey);
+      }
     }
+    challengeHits.set(ip, { count: 1, windowStart: t });
     return false;
   }
   rec.count += 1;
@@ -207,7 +259,7 @@ function createMirrorRoutes({ client = createWalletClient(), heliusClient = null
     }
   }
 
-  return { handle, _proofs: proofs, _service: service };
+  return { handle, _proofs: proofs, _service: service, _challengeHits: challengeHits };
 }
 
 module.exports = { createMirrorRoutes, COOKIE };
