@@ -94,7 +94,7 @@ function keypair() {
     check('proof carries the trimmed fields', p.signature === SIG && p.status === 'success' && p.slot === 478046833 && p.blockTime === 1796531317 && p.feeSol === 0.000033244 && p.instructionCount === 5);
     check('proof drops the bulky fields (no transaction/meta/logMessages)', !('transaction' in p) && !('meta' in p) && !('logMessages' in p) && !('accountKeys' in p));
     const call = rpc.calls[0];
-    check('the lookup is a getTransaction for the signature, jsonParsed', call.url === EP_A.url && call.body.method === 'getTransaction' && call.body.params[0] === SIG && call.body.params[1].encoding === 'jsonParsed');
+    check('the lookup is a getTransaction for the signature, jsonParsed, open to current tx versions', call.url === EP_A.url && call.body.method === 'getTransaction' && call.body.params[0] === SIG && call.body.params[1].encoding === 'jsonParsed' && call.body.params[1].maxSupportedTransactionVersion >= 1);
     const before = rpc.calls.length;
     const p2 = await z.getTransaction(SIG);
     check('second read is a cache hit — no new RPC calls', rpc.calls.length === before && p2 === p);

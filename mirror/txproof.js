@@ -54,7 +54,11 @@ function createTxProofClient({
           jsonrpc: '2.0',
           id: 1,
           method: 'getTransaction',
-          params: [signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'finalized' }],
+          // maxSupportedTransactionVersion is a ceiling, not a pin:
+          // version-1 transactions already exist on mainnet, and a
+          // wallet's recent swaps may use versions newer than this
+          // client — ask for everything the chain can hand back.
+          params: [signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 255, commitment: 'finalized' }],
         }),
         signal: ctrl.signal,
       });
