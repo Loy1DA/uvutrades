@@ -2392,7 +2392,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.indexOf('id="solana-strip"') > pageHtml.indexOf('</header>') &&
     pageHtml.indexOf('id="solana-strip"') > pageHtml.indexOf('id="solana"'));
   check('layout: the hero wears the preview composition (badge, integrated script line, CTAs, checkmarks)',
-    pageHtml.includes('Launching on Solana · Built on SOL') &&
+    pageHtml.includes('Launching on SOL.. built to read your SouL') &&
     pageHtml.includes('Your habits are <span class="grad">you.</span>') &&
     pageHtml.includes('Start paper trading — $10,000 on us') &&
     pageHtml.includes('Mirror my real wallet') &&
