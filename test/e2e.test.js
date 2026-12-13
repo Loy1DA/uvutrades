@@ -2416,7 +2416,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('<strong>100</strong><span>the Habit Score, out of 100 over your last 20 opens') &&
     pageHtml.includes('<strong>$0</strong><span>at risk'));
   check('layout: the On Solana section carries Eric\'s exact intro and card copy (90 days, partnership as ambition)',
-    pageHtml.includes("UvU isn't chain-shopping") &&
+    pageHtml.includes("UvU isn't chain shopping.. We chose Solana because we believe this chain will be a foundational pillar in the world of finance in the near future. That's why the desk, the Mirror and the wallet connect are Solana-first from the first line — this product only works at the speed and price Solana runs at. The ambition on the label: launch on SOL, grow inside the ecosystem, and earn a partnership by being worth one.") &&
     pageHtml.includes('earn a partnership by being worth one') &&
     pageHtml.includes('Fast enough to catch you mid-click') &&
     pageHtml.includes('The Mirror reads Solana, natively') &&
@@ -2441,7 +2441,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     pageHtml.includes('class="solana-point vision-point"') &&
     pageHtml.includes('The desk is the first room, not the whole house.') &&
     pageHtml.includes('<strong>Seasons</strong> — fixed windows graded by the same engine, so your habits get judged across a season, not just a session.') &&
-    pageHtml.includes('<strong>Deeper grading</strong> — provisional grades while a position is young, receipts you can contest, and a grade for how you respond to a warning, not just whether you saw it.') &&
+    pageHtml.includes('<strong>The engine learns you</strong> — Today it grades your last twenty opens — and that grade is alive: every trade you make moves it, and it can always be won back. Next it grades you live, a provisional score riding on every open position, receipts you can contest when you think a call was wrong, and a grade for the seconds after a warning fires — the moment most traders give the money back. It starts pricing your risk in dollars at the stop, the way a risk manager would. And the longer you trade, the sharper it gets: it learns your pace, your size creep, your revenge window, until the mirror it holds up is tuned to one trader only. New flags are already on the bench, waiting for the data to convict them. Your next twenty trades are already writing your next grade.') &&
     pageHtml.includes('<strong>Proof you can check</strong> — decision-log hashes anchored on Solana, so a Habit Report can be verified instead of believed.') &&
     pageHtml.includes('<strong>A report worth posting</strong> — your Habit Report as a card built to be shared.') &&
     pageHtml.includes('<p class="vision-close">In the works. No dates, no promises — the desk comes first.</p>'));
