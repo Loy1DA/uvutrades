@@ -771,7 +771,7 @@ const server = http.createServer(async (req, res) => {
     // Solana-ecosystem marker: the CoinGecko markets payload carries
     // no chain/ecosystem field, so membership in the desk's tracked
     // Solana set (feeds.TOKEN_MAP, id ↔ mint) is the marker. The
-    // client's "Solana ecosystem only" filter reads it — the filter
+    // client's "Tracked Solana tokens" filter reads it — the filter
     // itself is client-side over the full loaded list, so it can
     // never silently fail the way a second server view could (a
     // failed category fetch used to leave the full list on screen,

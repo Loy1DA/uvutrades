@@ -169,7 +169,7 @@ price come from it:
   erasing it. Positions are valued from the book (Now, unrealized P&L
   and equity all read it), and a sale pauses only when a position's
   price goes stale with no live price reachable.
-- **Solana focus:** the "Solana ecosystem only" toggle filters the loaded
+- **Solana focus:** the "Tracked Solana tokens" toggle filters the loaded
   list in the browser. CoinGecko's payload carries no ecosystem field, so
   the server stamps each row `solana_ecosystem` from membership in the
   desk's tracked Solana set (id ↔ mint in `feeds.js`), and the toggle
@@ -191,8 +191,8 @@ price come from it:
   coin specials carry their CoinGecko id, and buying a coin that is
   trending at that moment raises the herd-check flag — the panel that
   shows you the crowd also notices when you buy straight off it.
-- **Rate-limit respect:** responses are cached server-side for 60 seconds;
-  the UI labels cached responses.
+- **Rate-limit respect:** the main market responses are cached server-side
+  for 60 seconds; the UI labels cached responses.
 - **Attribution:** "Market data provided by CoinGecko API" is shown next to
   the screener and in the footer, per the CoinGecko attribution guide.
 
@@ -321,14 +321,14 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 ## Testing
 
-**792 checks, all passing**, in six zero-dependency suites:
+**796 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
 | Desk end-to-end | 447 | `npm test` |
 | Mirror (API + service) | 87 | `npm run test:mirror` |
 | Mirror engine | 146 | `node test/mirror-engine.test.js` |
-| Mirror proof receipts | 21 | `npm run test:proof` |
+| Mirror proof receipts | 25 | `npm run test:proof` |
 | Calibration | 28 | `npm run test:calibration` |
 | Data feeds / failover | 63 | `npm run test:feeds` |
 

@@ -5,9 +5,9 @@ Analysis runs on the server (§11.1 #1).
 
 ## Run the tests
 - Existing paper desk: `npm test` → 447 checks.
-- Mirror units, fixtures and C-rules: `node test/mirror.test.js` → 87 checks. `npm run test:mirror` runs this file only; `package.json` is left as is until merge (Orchestrator).
+- Mirror units, fixtures and C-rules: `node test/mirror.test.js` → 87 checks. `npm run test:mirror` runs this file only.
 - Engine, proof, cache, routes and the server spawn: `node test/mirror-engine.test.js` → 146 checks.
-- Proof receipts: `node test/mirror-proof.test.js` → 21 checks. Calibration: `node test/calibration.test.js` → 28 checks. Data feeds: `node test/feeds.test.js` → 63 checks. Suite total: 792.
+- Proof receipts: `node test/mirror-proof.test.js` → 25 checks. Calibration: `node test/calibration.test.js` → 28 checks. Data feeds: `node test/feeds.test.js` → 63 checks. Suite total: 796.
 
 None of the tests use the network or the key. The live data is frozen in `test/fixtures/`.
 

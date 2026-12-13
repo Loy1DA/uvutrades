@@ -284,7 +284,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // Simple, visible heuristics — deliberately transparent, not a black box.
 const REVENGE_WINDOW_MS = 30 * 60 * 1000;  // re-enter same coin <30 min after a losing close
 const FOMO_WINDOW_MS = 10 * 60 * 1000;     // re-opening the same token <10 min after closing it
-const FOMO_SURGE_PCT = 8;                  // chasing green: 24h move beating Bitcoin's by >8 points (raw >8% when BTC data is absent)
+const FOMO_SURGE_PCT = 8;                  // chasing green: 24h move up >8% AND beating Bitcoin's move by >8 points (raw >8% alone when BTC data is absent)
 const OVERSIZED_LINE = 0.20;               // one open over 20% of account equity = oversized position
 const ESCALATION_WINDOW_MS = 30 * 60 * 1000; // sizing up after a WIN stays a <30 min rule
 const TOP_RANGE_POS = 0.90;    // buying at >= 90% of the way up the 7-day range = buying the top (priced by depth: see FLAG_TYPES)

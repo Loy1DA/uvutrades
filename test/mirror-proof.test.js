@@ -159,8 +159,8 @@ function keypair() {
     const srv = http.createServer((req, res) => routes.handle(req, res, new URL(req.url, 'http://x')));
     return new Promise((r) => srv.listen(0, '127.0.0.1', () => {
       const base = `http://127.0.0.1:${srv.address().port}`;
-      const req = async (method, p, { body, cookie } = {}) => {
-        const res = await fetch(base + p, { method, headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+      const req = async (method, p, { body, cookie, headers } = {}) => {
+        const res = await fetch(base + p, { method, headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}), ...(headers || {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
         const text = await res.text(); see(text);
         return { status: res.status, json: JSON.parse(text), setCookie: res.headers.get('set-cookie') };
       };
@@ -199,6 +199,44 @@ function keypair() {
     const cookie = await prove(keypair());
     const down = await req('GET', `${ROUTES.txproof}?signature=${SIG}`, { cookie });
     check('RPC down → 502 PROOF_UNAVAILABLE in the standard shape (the flag itself is unaffected)', down.status === 502 && down.json.error.code === 'PROOF_UNAVAILABLE' && ERR_SHAPE(down.json) && !/CoinGecko/.test(down.json.error.reason));
+    close();
+  }
+
+  console.log('\nChallenge limiter keys on the trusted hop (Audit46 N-A); oversized bodies get a clean 400 (A2)');
+  {
+    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE'); } };
+    const { req, close } = await startRoutes(stub);
+    // Rotating spoofed FIRST X-Forwarded-For entries behind one trusted
+    // last hop must not reset the budget: the limiter keys on the last
+    // entry (the hop the nearest proxy appended), never the first.
+    const TRUSTED = '198.51.100.23';
+    let okCount = 0;
+    let limited = null;
+    for (let i = 0; i < 250 && !limited; i++) {
+      const r = await req('POST', ROUTES.challenge, {
+        body: { address: b58(crypto.randomBytes(32)) },
+        headers: { 'x-forwarded-for': `10.0.0.${i % 250}, ${TRUSTED}` },
+      });
+      if (r.status === 200) okCount += 1;
+      else if (r.status === 429 && r.json.error && r.json.error.code === 'CHALLENGE_RATE_LIMITED') limited = r;
+    }
+    check('challenge limiter: rotating spoofed first XFF entries does not reset the per-IP limit (429 after exactly 120)',
+      Boolean(limited) && okCount === 120);
+    const other = await req('POST', ROUTES.challenge, {
+      body: { address: b58(crypto.randomBytes(32)) },
+      headers: { 'x-forwarded-for': '10.9.9.9, 198.51.100.24' },
+    });
+    check('challenge limiter: a different trusted last hop keeps its own budget', other.status === 200);
+    const plain = await req('POST', ROUTES.challenge, { body: { address: b58(crypto.randomBytes(32)) } });
+    check('challenge limiter: the normal no-XFF flow is unaffected', plain.status === 200);
+    close();
+  }
+  {
+    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE'); } };
+    const { req, close } = await startRoutes(stub);
+    const big = await req('POST', ROUTES.verify, { body: { address: b58(crypto.randomBytes(32)), pad: 'x'.repeat(8192) } });
+    check('oversized body → a clean 400 BAD_REQUEST (response written, socket intact)',
+      big.status === 400 && big.json.error && big.json.error.code === 'BAD_REQUEST' && /too large/.test(big.json.error.reason));
     close();
   }
 

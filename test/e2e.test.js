@@ -2418,7 +2418,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check('layout: the On Solana section carries Eric\'s exact intro and card copy (30 days, partnership as ambition)',
     pageHtml.includes("UvU isn't chain shopping.. We chose Solana because we believe this chain will be a foundational pillar in the world of finance in the near future. That's why the desk, the Mirror and the wallet connect are Solana-first from the first line — this product only works at the speed and price Solana runs at. The ambition on the label: launch on SOL, grow inside the ecosystem, and earn a partnership by being worth one.") &&
     pageHtml.includes('earn a partnership by being worth one') &&
-    pageHtml.includes('Fast enough to catch you mid-click') &&
+    pageHtml.includes('Fast enough to read you live') &&
     pageHtml.includes('The Mirror reads Solana, natively') &&
     pageHtml.includes('last 30 days of real Solana swaps') &&
     pageHtml.includes('Paper first, on-chain by design') &&

@@ -36,6 +36,16 @@ const STATUS = {
 const CHALLENGE_IP_LIMIT = 120;
 const CHALLENGE_IP_WINDOW_MS = 10 * 60 * 1000;
 const challengeHits = new Map(); // ip -> { count, windowStart }
+// Client IP for the limiter: the LAST X-Forwarded-For entry — the hop
+// appended by the nearest trusted proxy (Render). The first entry is
+// client-supplied and spoofable; keying on it let anyone reset the
+// limit at will by rotating fake values (Audit46 N-A). With no XFF
+// header at all, the socket address is the client (local / direct).
+function clientIp(req) {
+  const hops = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (hops.length) return hops[hops.length - 1];
+  return (req.socket && req.socket.remoteAddress) || 'unknown';
+}
 function challengeRateExceeded(ip, t) {
   const rec = challengeHits.get(ip);
   if (!rec || t - rec.windowStart >= CHALLENGE_IP_WINDOW_MS) {
@@ -62,10 +72,26 @@ function readJson(req, limit = 4096) {
   return new Promise((resolve, reject) => {
     const ct = String(req.headers['content-type'] || '');
     if (!ct.startsWith('application/json')) { reject(new MirrorError('BAD_REQUEST', 'JSON body required')); return; }
-    let size = 0; const chunks = [];
-    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new MirrorError('BAD_REQUEST', 'body too large')); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch (_) { reject(new MirrorError('BAD_REQUEST', 'invalid JSON')); } });
+    let size = 0; const chunks = []; let tooLarge = false;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        // Over the limit: keep draining (discarding) until the request
+        // ends, so the 400 below is written on a live socket. Destroying
+        // the request mid-body tore the socket down before the response
+        // could be written (Audit46 A2 — clients saw a reset / 502
+        // instead of the clean 400). A hard ceiling far above the limit
+        // still destroys a runaway stream that never ends.
+        tooLarge = true; chunks.length = 0;
+        if (size > 1024 * 1024) req.destroy();
+      } else if (!tooLarge) chunks.push(c);
+    });
+    req.on('end', () => {
+      if (tooLarge) { reject(new MirrorError('BAD_REQUEST', 'body too large')); return; }
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch (_) { reject(new MirrorError('BAD_REQUEST', 'invalid JSON')); }
+    });
     req.on('error', () => reject(new MirrorError('BAD_REQUEST')));
+    req.on('close', () => reject(new MirrorError('BAD_REQUEST')));
   });
 }
 
@@ -119,8 +145,7 @@ function createMirrorRoutes({ client = createWalletClient(), heliusClient = null
       const post = req.method === 'POST';
       const get = req.method === 'GET';
       if (p === ROUTES.challenge && post) {
-        const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()
-          || (req.socket && req.socket.remoteAddress) || 'unknown';
+        const ip = clientIp(req);
         if (challengeRateExceeded(ip, now())) throw new MirrorError('CHALLENGE_RATE_LIMITED');
         const body = await readJson(req);
         const siteDomain = domain || String(req.headers.host || 'localhost');
