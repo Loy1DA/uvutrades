@@ -17,8 +17,8 @@ behavior — timing, sizing, and how long you hold winners versus losers — and
 pushes back in plain sight, before you confirm. Eleven flags are computed
 from behavior alone: revenge trades (re-entering a token right after a
 losing exit), rapid re-entries (buying back a token minutes after
-closing it), chasing green (buying a token whose 24h move beats
-Bitcoin's by >8 points — the excess over the market, not the weather),
+closing it), chasing green (buying a token up >8% in 24h and beating
+Bitcoin's move by >8 points — the excess over the market, not the weather),
 sizing up after a close — in the red (doubling down) or in profit
 (house money is still your money) — buying the top (a buy in the top
 decile of the token's 7-day range), averaging down into an underwater
@@ -179,7 +179,8 @@ price come from it:
   `sparkline_in_7d` price series the markets request now returns),
   paper-position valuation and unrealized P&L (re-priced
   from the latest screener data), the "chasing green" habit flag
-  (buying a token already up >8% in 24h), and the bought-the-top /
+  (buying a token up >8% in 24h and beating Bitcoin's move by >8
+  points), and the bought-the-top /
   sold-the-bottom flags, which read the same `sparkline_in_7d` series to
   judge an entry or exit against the token's 7-day high and low.
 - **Trending surface:** `GET /search/trending` (most-searched coins and
@@ -203,8 +204,9 @@ it. In brief: **DexScreener** (price failover + per-token liquidity on
 screener rows), **Jupiter** (price gap-fill), **DeFiLlama** (7-day
 ranges at daily resolution, labelled as such), **Helius** (Mirror
 history fallback + backup Solana RPC), **RugCheck** (a risk badge on
-each screener row and a warning in the trade box for danger-band,
-live-freeze or live-mint tokens — it warns, never blocks),
+each tracked Solana token's screener row and a warning in the trade
+box for danger-band, live-freeze or live-mint tokens — it warns,
+never blocks),
 **GeckoTerminal** (the hourly candles behind the stop-breach flag),
 and **Alternative.me** (the Fear & Greed index behind Market Mood).
 A Pyth benchmark path is wired in but **dormant**: keyless Hermes
@@ -231,6 +233,13 @@ freshness label by a deterministic rule:
    does not apply).
 3. **"On the grill"** — everything else: seen before, streak under 3 days,
    move not yet made. Attention is building, not finished.
+
+One honesty guard on rule 2: the snapshots live on the host's local
+disk, so a fresh deploy starts with a shallow record. While fewer than
+two earlier snapshot days exist, an unseen coin is labelled "On the
+grill" instead, and its sentence says the record is too young for a
+freshness verdict — the board never claims a first appearance it
+cannot back up.
 
 Up to four specials are served: the two trending categories with the
 largest moves first, then trending coins in search order. If CoinGecko is
@@ -311,14 +320,14 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 ## Testing
 
-**767 checks, all passing**, in six zero-dependency suites:
+**788 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
-| Desk end-to-end | 430 | `npm test` |
-| Mirror (API + service) | 86 | `npm run test:mirror` |
+| Desk end-to-end | 447 | `npm test` |
+| Mirror (API + service) | 87 | `npm run test:mirror` |
 | Mirror engine | 146 | `node test/mirror-engine.test.js` |
-| Mirror proof receipts | 14 | `npm run test:proof` |
+| Mirror proof receipts | 17 | `npm run test:proof` |
 | Calibration | 28 | `npm run test:calibration` |
 | Data feeds / failover | 63 | `npm run test:feeds` |
 
@@ -342,7 +351,6 @@ public/styles.css  styling
 test/              the six suites above (e2e, calibration, mirror, mirror-engine, mirror-proof, feeds)
 docs/              data-providers.md (source order + honesty rules), calibration baseline, screenshots
 .env.example       environment template (copy to .env)
-BUILD-PLAN.md      what remains to reach the demo deadline
 data/              runtime snapshots for What's Cooking (gitignored, created by the server)
 ```
 

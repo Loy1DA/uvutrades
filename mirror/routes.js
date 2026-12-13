@@ -26,7 +26,28 @@ const STATUS = {
   CHALLENGE_UNKNOWN: 401, CHALLENGE_EXPIRED: 401, NONCE_REPLAYED: 401, ADDRESS_MISMATCH: 401,
   MESSAGE_ALTERED: 401, SIGNATURE_LENGTH: 400, SIGNATURE_INVALID: 401,
   PLAN_UNAVAILABLE: 503, RATE_LIMITED: 429, UPSTREAM_ERROR: 502,
+  PROOF_UNAVAILABLE: 502, PROOF_NOT_FOUND: 404, CHALLENGE_RATE_LIMITED: 429,
 };
+
+// Challenge issuance is unauthenticated, so it carries a per-IP
+// budget (Audit45 S7): CHALLENGE_IP_LIMIT requests per window per
+// connection. The proof store separately caps per-address and global
+// challenge counts, so neither memory nor patience is unbounded.
+const CHALLENGE_IP_LIMIT = 120;
+const CHALLENGE_IP_WINDOW_MS = 10 * 60 * 1000;
+const challengeHits = new Map(); // ip -> { count, windowStart }
+function challengeRateExceeded(ip, t) {
+  const rec = challengeHits.get(ip);
+  if (!rec || t - rec.windowStart >= CHALLENGE_IP_WINDOW_MS) {
+    challengeHits.set(ip, { count: 1, windowStart: t });
+    if (challengeHits.size > 4096) { // keep the limiter's own map bounded too
+      for (const [k, v] of challengeHits) if (t - v.windowStart >= CHALLENGE_IP_WINDOW_MS) challengeHits.delete(k);
+    }
+    return false;
+  }
+  rec.count += 1;
+  return rec.count > CHALLENGE_IP_LIMIT;
+}
 
 function readCookie(req, name) {
   const raw = req.headers.cookie || '';
@@ -93,6 +114,9 @@ function createMirrorRoutes({ client = createWalletClient(), heliusClient = null
       const post = req.method === 'POST';
       const get = req.method === 'GET';
       if (p === ROUTES.challenge && post) {
+        const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()
+          || (req.socket && req.socket.remoteAddress) || 'unknown';
+        if (challengeRateExceeded(ip, now())) throw new MirrorError('CHALLENGE_RATE_LIMITED');
         const body = await readJson(req);
         const siteDomain = domain || String(req.headers.host || 'localhost');
         return send(res, 200, proofs.issueChallenge(body.address, siteDomain));

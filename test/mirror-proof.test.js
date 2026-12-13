@@ -96,7 +96,7 @@ function keypair() {
     const z = createZillaClient({ fetchImpl: mockPortal({ toolError: true }) });
     let err = null;
     try { await z.getTransaction(SIG); } catch (e) { err = e; }
-    check('a tool error becomes UPSTREAM_ERROR, never a raw leak', err instanceof MirrorError && err.code === 'UPSTREAM_ERROR' && !/upstream broke/.test(err.reason || ''));
+    check('a tool error becomes PROOF_UNAVAILABLE, never a raw leak', err instanceof MirrorError && err.code === 'PROOF_UNAVAILABLE' && !/upstream broke/.test(err.reason || '') && !/CoinGecko/.test(err.reason || ''));
   }
   {
     const portal = mockPortal();
@@ -145,11 +145,38 @@ function keypair() {
     close();
   }
   {
-    const stub = { getTransaction: async () => { throw new MirrorError('UPSTREAM_ERROR', 'proof source unreachable'); } };
+    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE', 'proof source unreachable'); } };
     const { req, prove, close } = await startRoutes(stub);
     const cookie = await prove(keypair());
     const down = await req('GET', `${ROUTES.txproof}?signature=${SIG}`, { cookie });
-    check('portal down → 502 UPSTREAM_ERROR in the standard shape (the flag itself is unaffected)', down.status === 502 && down.json.error.code === 'UPSTREAM_ERROR' && ERR_SHAPE(down.json));
+    check('portal down → 502 PROOF_UNAVAILABLE in the standard shape (the flag itself is unaffected)', down.status === 502 && down.json.error.code === 'PROOF_UNAVAILABLE' && ERR_SHAPE(down.json) && !/CoinGecko/.test(down.json.error.reason));
+    close();
+  }
+
+  console.log('\nChallenge caps (Audit45 S7): the store and the route are bounded');
+  {
+    const { createProofStore, MAX_CHALLENGES_PER_ADDRESS, MAX_CHALLENGES_GLOBAL } = require('../mirror/proof');
+    const store = createProofStore({ domain: 'cap.test' });
+    const addr = b58(crypto.randomBytes(32));
+    for (let i = 0; i < MAX_CHALLENGES_PER_ADDRESS + 3; i++) store.issueChallenge(addr);
+    check('challenge store: one address holds at most the per-address cap (oldest evicted)',
+      store._sizes().challenges === MAX_CHALLENGES_PER_ADDRESS);
+    for (let i = 0; i < MAX_CHALLENGES_GLOBAL + 25; i++) store.issueChallenge(b58(crypto.randomBytes(32)));
+    check('challenge store: the global cap bounds the Map no matter how many addresses ask',
+      store._sizes().challenges <= MAX_CHALLENGES_GLOBAL);
+  }
+  {
+    const stub = { getTransaction: async () => { throw new MirrorError('PROOF_UNAVAILABLE'); } };
+    const { req, close } = await startRoutes(stub);
+    let okCount = 0;
+    let limited = null;
+    for (let i = 0; i < 250 && !limited; i++) {
+      const r = await req('POST', ROUTES.challenge, { body: { address: b58(crypto.randomBytes(32)) } });
+      if (r.status === 200) okCount += 1;
+      else if (r.status === 429 && r.json.error && r.json.error.code === 'CHALLENGE_RATE_LIMITED') limited = r;
+    }
+    check('challenge route: a flooding connection is rate-limited (429 CHALLENGE_RATE_LIMITED)',
+      Boolean(limited) && okCount > 0);
     close();
   }
 

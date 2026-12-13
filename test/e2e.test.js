@@ -1516,9 +1516,9 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check('an exit exactly on the target is on plan; only past the slack is past',
     run16("planVerdictFor(0.20, null, 0.20)") === 'on plan' &&
     run16("planVerdictFor(0.20, null, 0.21)") === 'past target');
-  check('the round-3 stablecoins are blocked too (id and symbol)',
+  check('the round-3 stablecoins are blocked by id; a stablecoin ticker on an unknown id is not enough (id-only rule, Audit45 S10)',
     run16("isStablecoin({ id: 'ripple-usd', symbol: 'rlusd' })") === true &&
-    run16("isStablecoin({ id: 'whatever', symbol: 'usdtb' })") === true &&
+    run16("isStablecoin({ id: 'whatever', symbol: 'usdtb' })") === false &&
     run16("isStablecoin({ id: 'usual', symbol: 'usual' })") === false);
 
   // (b) lots: a quick exit after a later add reads as quick
@@ -2923,6 +2923,164 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     } finally {
       child.kill('SIGTERM');
     }
+  }
+
+  // ---- Audit45 fix pass (2026-12-13): B1 crash, security headers,
+  // S6a ids cache, S8 risk selection, N3 freshness, S4 wallet shape,
+  // S10 id-only stablecoins, S5 sample marks ----
+  {
+    const http = require('http');
+    const net = require('net');
+    const { spawn } = require('child_process');
+    const freePort = await new Promise((resolve, reject) => {
+      const probe = http.createServer();
+      probe.once('error', reject);
+      probe.listen(0, '127.0.0.1', () => { const p = probe.address().port; probe.close(() => resolve(p)); });
+    });
+    const child = spawn(process.execPath, ['server.js'], {
+      cwd: path.join(__dirname, '..'),
+      env: { ...process.env, PORT: String(freePort), COINGECKO_API_KEY: '', HELIUS_API_KEY: '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const rawGet = (rawPath) => new Promise((resolve, reject) => {
+      const r = http.request({ host: '127.0.0.1', port: freePort, path: rawPath, method: 'GET' }, (res) => {
+        let body = '';
+        res.on('data', (c) => { body += c; });
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+      });
+      r.once('error', reject);
+      r.end();
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('audit45: server did not start')), 5000);
+        child.stdout.on('data', (chunk) => {
+          if (String(chunk).includes('listening on port')) { clearTimeout(timer); resolve(); }
+        });
+        child.once('error', reject);
+        child.once('exit', (code) => reject(new Error(`audit45: server exited early (${code})`)));
+      });
+      // B1: the exact request that killed the process at HEAD.
+      const crash = await rawGet('//');
+      check('audit45 B1: GET // answers 400 instead of crashing the process',
+        crash.status === 400 && child.exitCode === null);
+      // B1: a malformed Host header (Node's own parser may reject it
+      // before the handler — either way the process must survive).
+      await new Promise((resolve) => {
+        const sock = net.connect(freePort, '127.0.0.1', () => {
+          sock.end('GET / HTTP/1.1\r\nHost: ]\r\nConnection: close\r\n\r\n');
+        });
+        sock.on('data', () => {});
+        sock.on('error', () => resolve());
+        sock.on('close', () => resolve());
+        setTimeout(resolve, 1500);
+      });
+      const health = await rawGet('/api/health');
+      check('audit45 B1: /api/health still answers after the malformed requests',
+        health.status === 200 && child.exitCode === null);
+      const home = await rawGet('/');
+      check('audit45 headers: the safe four ride on the homepage',
+        home.headers['x-content-type-options'] === 'nosniff' &&
+        home.headers['referrer-policy'] === 'no-referrer' &&
+        home.headers['x-frame-options'] === 'DENY' &&
+        String(home.headers['strict-transport-security']).includes('max-age='));
+      check('audit45 headers: the safe four ride on API responses too',
+        health.headers['x-content-type-options'] === 'nosniff' &&
+        health.headers['x-frame-options'] === 'DENY');
+    } finally {
+      child.kill('SIGTERM');
+    }
+  }
+  {
+    // Server internals, required in-process (server.js only listens
+    // when run as main, so this binds no port).
+    const srv = require(path.join(__dirname, '..', 'server.js'));
+    const feeds = require(path.join(__dirname, '..', 'feeds.js'));
+    const tracked = [...feeds.BY_ID.keys()];
+    const rawIds = [...Array.from({ length: 95 }, (_, i) => `fake-coin-${i}`), ...tracked].join(',');
+    const picked = srv.trackedRiskIds(rawIds);
+    check('audit45 S8: risk selection keeps tracked tokens ranked below 25 (and drops untracked ids)',
+      tracked.every((id) => picked.includes(id)) && picked.every((id) => feeds.BY_ID.has(id)) && picked.length === tracked.length);
+    // S6a: two identical by-id lookups, one upstream CoinGecko call.
+    const realFetch = globalThis.fetch;
+    let marketsCalls = 0;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/coins/markets')) {
+        marketsCalls += 1;
+        return { ok: true, status: 200, json: async () => [{ id: 'bitcoin', symbol: 'btc', name: 'Bitcoin', current_price: 50000, price_change_percentage_24h: 1.5, market_cap: 1, total_volume: 1, market_cap_rank: 1, sparkline_in_7d: { price: [1, 2] } }] };
+      }
+      return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
+    };
+    try {
+      const first = await srv.fetchMarketsPrimary({ ids: ['bitcoin'] });
+      const second = await srv.fetchMarketsPrimary({ ids: ['bitcoin'] });
+      check('audit45 S6: by-id markets lookups are cached on the same 60 s rhythm as the list',
+        marketsCalls === 1 && first.markets.length === 1 && second.cached === true);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    // N3: freshness honesty vs snapshot-history depth.
+    check('audit45 N3: with a deep snapshot record an unseen coin is "Just smelling it"',
+      srv.freshnessLabel({ seenBefore: false, streak: 1, changePct: 2, saturatePct: 50 }) === 'Just smelling it');
+    check('audit45 N3: with a shallow record an unseen coin gets the neutral label',
+      srv.freshnessLabel({ seenBefore: false, streak: 1, changePct: 2, saturatePct: 50, shallowHistory: true }) === 'On the grill');
+    const trendingFixture = {
+      categories: [],
+      coins: [{ item: { id: 'bitcoin', name: 'Bitcoin', symbol: 'BTC', data: { price_change_percentage_24h: { usd: 2 } } } }],
+    };
+    const shallowBoard = srv.buildSpecials(trendingFixture, new Map(), null, { coins: {}, categories: {} }, { shallowHistory: true });
+    const deepBoard = srv.buildSpecials(trendingFixture, new Map(), null, { coins: {}, categories: {} });
+    check('audit45 N3: shallow-history board copy never claims a first appearance',
+      shallowBoard.length === 1 && shallowBoard[0].freshness === 'On the grill' &&
+      !shallowBoard[0].sentence.includes('first time') && shallowBoard[0].sentence.includes('no freshness verdict'));
+    check('audit45 N3: deep-history board keeps the first-appearance label and sentence',
+      deepBoard.length === 1 && deepBoard[0].freshness === 'Just smelling it' &&
+      deepBoard[0].sentence.includes('first time in our snapshots'));
+  }
+  {
+    // S4: window.solana as a non-provider (what a browser exposes
+    // when the <section id="solana"> element claims the global).
+    const tW45 = buildContext();
+    const gW45 = tW45.getEl, runW45 = tW45.run;
+    await tick(10);
+    tW45.sandbox.solana = { nodeType: 1, tagName: 'SECTION', className: 'solana-section' }; // element-shaped, no connect()
+    check('audit45 S4: an element-shaped window.solana is not a provider',
+      runW45('getSolanaProvider()') === null);
+    await gW45('wallet-btn')._handlers.click();
+    check('audit45 S4: the desk wallet button offers the install path, not the wrong-wallet message',
+      gW45('wallet-status').textContent.includes('No Solana wallet detected') &&
+      gW45('wallet-status').innerHTML.includes('Install') &&
+      !gW45('wallet-status').textContent.includes("doesn't look like"));
+    await runW45('mirrorRun()');
+    check('audit45 S4: the Mirror button offers the install path too',
+      gW45('mirror-status').textContent.includes('No Solana wallet detected') &&
+      !gW45('mirror-status').textContent.includes("doesn't look like"));
+  }
+  {
+    // S10: the stablecoin predicate is id-only.
+    const tS10 = buildContext();
+    const runS10 = tS10.run;
+    check('audit45 S10: stablecoin blocking is id-only — symbol twins stay tradeable',
+      runS10("isStablecoin({ id: 'frax-share', symbol: 'FRAX' })") === false &&
+      runS10("isStablecoin({ id: 'dai-on-pulsechain', symbol: 'DAI' })") === false &&
+      runS10("isStablecoin({ id: 'usd-coin', symbol: 'USDC' })") === true &&
+      runS10("isStablecoin({ id: 'tether', symbol: 'USDT' })") === true);
+  }
+  {
+    // S5: sample positions keep the sample's own marks under a live
+    // price load; the report (score 52) is untouched.
+    const tS45 = buildContext();
+    const runS45 = tS45.run, gS45 = tS45.getEl;
+    gS45('sample-btn')._handlers.click();
+    runS45("markets = [{ id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin', current_price: 48014, price_change_percentage_24h: -3.2, total_volume: 1, market_cap: 1, market_cap_rank: 1, sparkline_in_7d: { price: [99000, 48014] } }]; marketsFetchedAt = Date.now(); renderPositions(); renderAccount();");
+    const btcVal = runS45("positionValue(state.positions.find((p) => p.coinId === 'bitcoin'))");
+    check('audit45 S5: the sample BTC position marks at the sample final price ($100,450), not the live price',
+      btcVal.now === 100450 && btcVal.pnlPct > -5);
+    check('audit45 S5: sample equity foots against the sample\'s own final prices',
+      Math.abs(runS45('accountEquity()') - runS45('state.cash + state.positions.reduce((s, p) => s + p.qty * SAMPLE_FINAL_PRICES[p.coinId], 0)')) < 0.01);
+    check('audit45 S5: the sample report is unchanged by live prices (score still 52)',
+      runS45('habitReport().score.value') === 52);
   }
 
   console.log(`\nAll ${passed} checks passed.`);

@@ -246,22 +246,22 @@ const client = (fetchImpl, o = {}) => createWalletClient({ apiKey: FAKE_KEY, pla
   check('golden: 20 rows ⇒ 15 swaps', g.counts.rowsIn === 20 && g.swaps.length === 15);
   check('golden: 11 buys and 4 sells', g.counts.buys === 11 && g.counts.sells === 4);
   check('golden: 5 two-row transactions collapsed (10 rows)', g.counts.collapsedTx === 5 && g.counts.hopRows === 10);
-  const expectHops = [['59GWSG', '2026-12-05T00:33:30Z', 'sell'], ['4z5CNL', '2026-12-05T00:33:17Z', 'buy'], ['i556dJ', '2026-12-05T00:33:00Z', 'buy'], ['5dLKS9', '2026-12-05T00:22:01Z', 'sell'], ['qrfjjm', '2026-12-05T00:21:38Z', 'buy']];
+  const expectHops = [['44tLsE', '2026-12-05T00:33:30Z', 'sell'], ['23WqSQ', '2026-12-05T00:33:17Z', 'buy'], ['fTNU7h', '2026-12-05T00:33:00Z', 'buy'], ['PTZsar', '2026-12-05T00:22:01Z', 'sell'], ['3iucKg', '2026-12-05T00:21:38Z', 'buy']];
   const hops = g.swaps.filter((s) => s.hop);
-  check('golden: the 5 collapsed txs are exactly 59GWSG sell, 4z5CNL buy, i556dJ buy, 5dLKS9 sell, qrfjjm buy (with times)',
+  check('golden: the 5 collapsed txs are exactly 44tLsE sell, 23WqSQ buy, fTNU7h buy, PTZsar sell, 3iucKg buy (with times)',
     hops.length === 5 && expectHops.every(([tx, ts, side]) => hops.some((s) => s.txHash.startsWith(tx) && s.side === side && s.ts === Date.parse(ts) && s.legs.length === 2)));
   const HOP_TOKENS = ['3ZLekZYq2qkZiSpnSvabjit34tUkjSwD1JFuW9as9wBG', GOLDEN.data.find((r) => r.attributes.from_token_address.startsWith('XsP7')).attributes.from_token_address];
   check('golden: hop tokens 3ZLe…9wBG and XsP7…xxyZ are never a traded mint', HOP_TOKENS[1].endsWith('xxyZ') && g.swaps.every((s) => !HOP_TOKENS.includes(s.mint)));
-  const single = g.swaps.find((s) => s.txHash.startsWith('2L4BUt'));
+  const single = g.swaps.find((s) => s.txHash.startsWith('4pi9SH'));
   check('golden: the single-row swap paid in XsP7…xxyZ keeps it as the quote, A8Rm…pump as the trade', single && !single.hop && single.quoteMint === HOP_TOKENS[1] && single.mintShort === 'A8Rm…pump');
-  check('golden: swaps are sorted oldest first', g.swaps.every((s, i) => i === 0 || g.swaps[i - 1].ts <= s.ts) && g.swaps[0].txHash.startsWith('2L4BUt') && g.swaps[14].txHash.startsWith('4HmXYT'));
-  const s59 = g.swaps.find((s) => s.txHash.startsWith('59GWSG'));
+  check('golden: swaps are sorted oldest first', g.swaps.every((s, i) => i === 0 || g.swaps[i - 1].ts <= s.ts) && g.swaps[0].txHash.startsWith('4pi9SH') && g.swaps[14].txHash.startsWith('25wKY5'));
+  const s59 = g.swaps.find((s) => s.txHash.startsWith('44tLsE'));
   const raw59 = GOLDEN.data.filter((r) => r.attributes.tx_hash === s59.txHash).sort((a, b) => liOf(a.id) - liOf(b.id));
   check('golden: legs ordered by li; collapsed sell = first leg from-token, USD = first leg volume_in_usd',
     s59.legs[0] === raw59[0].id && liOf(s59.legs[0]) === 20 && liOf(s59.legs[1]) === 25
     && s59.mint === raw59[0].attributes.from_token_address && s59.usd === raw59[0].attributes.volume_in_usd
     && s59.qty === raw59[0].attributes.from_token_amount && s59.quoteMint === 'So11111111111111111111111111111111111111112');
-  const b4z = g.swaps.find((s) => s.txHash.startsWith('4z5CNL'));
+  const b4z = g.swaps.find((s) => s.txHash.startsWith('23WqSQ'));
   const raw4z = GOLDEN.data.filter((r) => r.attributes.tx_hash === b4z.txHash).sort((a, b) => liOf(a.id) - liOf(b.id));
   check('golden: collapsed buy = last leg to-token and amount, USD = first leg volume_in_usd',
     b4z.mint === raw4z[1].attributes.to_token_address && b4z.qty === raw4z[1].attributes.to_token_amount && b4z.usd === raw4z[0].attributes.volume_in_usd);
@@ -270,7 +270,7 @@ const client = (fetchImpl, o = {}) => createWalletClient({ apiKey: FAKE_KEY, pla
   const tiny = D.parse('0.000000000001');
   check('golden: on every single-row swap usd ÷ qty equals the row price to 1e-12', g.priceCheck.filter((c) => !c.hop).every((c) => D.cmp(rel(c), tiny) <= 0));
   const mism = g.priceCheck.filter((c) => c.hop && D.cmp(rel(c), tiny) > 0).map((c) => c.id.slice(0, 6)).sort();
-  check('golden: listed mismatches = the 3 collapsed buys (first-leg USD vs last-leg qty, WQ-01 a1)', JSON.stringify(mism) === JSON.stringify(['4z5CNL', 'i556dJ', 'qrfjjm']));
+  check('golden: listed mismatches = the 3 collapsed buys (first-leg USD vs last-leg qty, WQ-01 a1)', JSON.stringify(mism) === JSON.stringify(['23WqSQ', '3iucKg', 'fTNU7h']));
   check('golden: nothing skipped in the sample', Object.values(g.skipped).every((v) => v === 0));
 
   console.log('\nTE-3 normalise rules');
@@ -310,12 +310,12 @@ const client = (fetchImpl, o = {}) => createWalletClient({ apiKey: FAKE_KEY, pla
     const t3 = normalise(three.slice().reverse()).swaps[0];
     check('C-6: 3-leg hop keeps ALL leg ids in legs[] (li order), dex/pool from the first leg', t3 && JSON.stringify(t3.legs) === JSON.stringify(three.map((r) => r.id)) && t3.dex === 'first-dex' && t3.pool === 'firstPool' && t3.usd === '100');
     // C-5 (Designer): a tx at the cap boundary is never collapsed from partial legs.
-    const g59 = GOLDEN.data.filter((r) => r.attributes.tx_hash.startsWith('59GWSG'));
+    const g59 = GOLDEN.data.filter((r) => r.attributes.tx_hash.startsWith('44tLsE'));
     const cut = normalise([g59[0]], { capBoundaryTx: g59[0].attributes.tx_hash });
     check('C-5: cap-boundary tx with a missing leg is skipped and counted (capBoundaryTx), never collapsed', cut.swaps.length === 0 && cut.skipped.capBoundaryTx === 1);
     const uncut = normalise([g59[0]]);
     check('C-5: (control) the same lone leg without the boundary mark would have become a phantom swap', uncut.swaps.length === 1 && uncut.swaps[0].mint.startsWith('3ZLe'));
-    const br = JSON.parse(JSON.stringify(GOLDEN.data.filter((r) => r.attributes.tx_hash.startsWith('59GWSG'))));
+    const br = JSON.parse(JSON.stringify(GOLDEN.data.filter((r) => r.attributes.tx_hash.startsWith('44tLsE'))));
     br.forEach((r) => { if (r.attributes.from_token_address.startsWith('3ZLe')) r.attributes.from_token_address = 'Elsewhere1111111111111111111111111'; });
     const b = normalise(br);
     check('normalise: multi-row tx whose legs do not chain is not guessed (skipped, counted)', b.skipped.brokenChainTx === 1 && b.swaps.length === 0);
@@ -349,7 +349,12 @@ const client = (fetchImpl, o = {}) => createWalletClient({ apiKey: FAKE_KEY, pla
   const blob = outputs.join('\n');
   check(`key scan: no output, error or result above contains the key (${outputs.length} outputs scanned)`, outputs.length >= 20 && !blob.includes(FAKE_KEY));
   const real = process.env.COINGECKO_API_KEY;
-  if (real) check('key scan: the real key from env appears in no output either', !blob.includes(real));
+  // Always counted (Audit45 T1): this check used to run only when the
+  // key was set in the environment, so the suite printed 86 locally
+  // and 87 anywhere the key existed — the published total depended on
+  // who ran it. The check now always runs; with no key configured it
+  // is vacuously true, and the count is the same everywhere.
+  check('key scan: the real key from env appears in no output either', !real || !blob.includes(real));
   const srcDirs = ['mirror', 'test', 'scripts', 'wallet-mirror'].map((d) => path.join(__dirname, '..', d));
   let leaked = false;
   const walk = (d) => { if (!fs.existsSync(d)) return; for (const f of fs.readdirSync(d)) { const p = path.join(d, f); if (fs.statSync(p).isDirectory()) walk(p); else if (real && fs.readFileSync(p, 'utf8').includes(real)) leaked = true; } };

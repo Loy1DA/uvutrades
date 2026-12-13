@@ -110,15 +110,23 @@ async function withLiquidity(payload) {
   return payload;
 }
 
+// By-id lookups ride their own small keyed cache on the same 60 s
+// rhythm as the list (Audit45 S6: they used to skip the cache
+// entirely, so every positions refresh burned a fresh pro-key call).
+let idsCache = new Map(); // "id,id,…" -> { at, payload }
+const IDS_CACHE_MAX = 50;
+
 async function fetchMarketsPrimary({ category, perPage, ids }) {
   // By-id lookups (held coins missing from the list on screen, search
-  // picks) bypass the list cache and ask CoinGecko for exactly those
-  // coins, so a position can be priced — and sold — even when the
-  // screener isn't showing it.
+  // picks) ask CoinGecko for exactly those coins, so a position can
+  // be priced — and sold — even when the screener isn't showing it.
   if (ids && ids.length) {
-    const rows = await fetchMarketsPage({ ids: ids.join(','), page: 1, pageSize: Math.max(ids.length, 1) });
+    const key = ids.join(',');
+    const hit = idsCache.get(key);
+    if (hit && Date.now() - hit.at < CACHE_MS) return { ...hit.payload, cached: true };
+    const rows = await fetchMarketsPage({ ids: key, page: 1, pageSize: Math.max(ids.length, 1) });
     const bench = await resolveBenchmark(rows);
-    return withLiquidity({
+    const payload = await withLiquidity({
       stubbed: false,
       source: API_KEY ? `CoinGecko API (${API_PLAN} key)` : 'CoinGecko API (keyless public)',
       fetchedAt: new Date().toISOString(),
@@ -126,6 +134,9 @@ async function fetchMarketsPrimary({ category, perPage, ids }) {
       benchmarkBtcChange24h: bench.value,
       benchmarkSource: bench.source,
     });
+    idsCache.set(key, { at: Date.now(), payload });
+    if (idsCache.size > IDS_CACHE_MAX) idsCache.delete(idsCache.keys().next().value);
+    return payload;
   }
   const cacheKey = `${category}|${perPage}`;
   if (cache.payload && cache.key === cacheKey && Date.now() - cache.at < CACHE_MS) {
@@ -343,12 +354,16 @@ async function fetchSolana() {
 //     market-cap change for a category), OR a streak of >= 3 days
 //       -> "Everybody's already eating"
 //   - first appearance in our snapshots
-//       -> "Just smelling it"
+//       -> "Just smelling it" — but ONLY when the snapshot record is
+//       deep enough to prove it (>= 2 prior days). Snapshots live on
+//       the host's ephemeral disk; after a wipe, unseen items get the
+//       neutral "On the grill" and a sentence saying freshness is
+//       ungraded (Audit45 N3)
 //   - otherwise (seen before, still building)
 //       -> "On the grill"
 // Everything served here is descriptive only — what people are searching
 // for, never a recommendation.
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.UVU_DATA_DIR || path.join(__dirname, 'data');
 let cookingCache = { at: 0, payload: null };
 const COOKING_CACHE_MS = 5 * 60_000; // trending moves slowly; be gentle on rate limits
 const COIN_SATURATE_PCT = 50;
@@ -374,14 +389,18 @@ function readSnapshot(day) {
   } catch { return null; }
 }
 
-function previousSnapshot(today) {
+function priorSnapshotDays(today) {
   try {
-    const days = fs.readdirSync(DATA_DIR)
+    return fs.readdirSync(DATA_DIR)
       .map((fn) => { const m = /^snapshot-(\d{4}-\d{2}-\d{2})\.json$/.exec(fn); return m ? m[1] : null; })
       .filter((d) => d && d < today)
       .sort();
-    return days.length ? readSnapshot(days[days.length - 1]) : null;
-  } catch { return null; }
+  } catch { return []; }
+}
+
+function previousSnapshot(today) {
+  const days = priorSnapshotDays(today);
+  return days.length ? readSnapshot(days[days.length - 1]) : null;
 }
 
 function writeSnapshot(snap) {
@@ -393,9 +412,14 @@ function writeSnapshot(snap) {
   }
 }
 
-function freshnessLabel({ seenBefore, streak, changePct, saturatePct }) {
+function freshnessLabel({ seenBefore, streak, changePct, saturatePct, shallowHistory = false }) {
   if (changePct != null && changePct >= saturatePct) return "Everybody's already eating";
-  if (!seenBefore) return 'Just smelling it';
+  // Shallow history (Audit45 N3): snapshots live on the host's
+  // ephemeral disk, so after a deploy or restart EVERYTHING looks
+  // unseen. With fewer than 2 prior days on record, "first time in
+  // our snapshots" is unverifiable — the label must not claim it.
+  // The neutral label applies; the sentences say why.
+  if (!seenBefore) return shallowHistory ? 'On the grill' : 'Just smelling it';
   if (streak >= 3) return "Everybody's already eating";
   return 'On the grill';
 }
@@ -405,7 +429,7 @@ function moveText(changePct) {
   return `${changePct >= 0 ? 'up' : 'down'} ${Math.abs(changePct).toFixed(1)}% in the last day`;
 }
 
-function buildSpecials(trending, gainersById, prev, streaks) {
+function buildSpecials(trending, gainersById, prev, streaks, { shallowHistory = false } = {}) {
   const cats = (Array.isArray(trending.categories) ? trending.categories : [])
     .filter((c) => c && c.name);
   const catSpecials = cats.map((c) => {
@@ -416,23 +440,28 @@ function buildSpecials(trending, gainersById, prev, streaks) {
       : (typeof c.market_cap_1h_change === 'number' ? c.market_cap_1h_change : null);
     const streak = streaks.categories[c.name] || 1;
     const seenBefore = Boolean(prev && prev.categories && c.name in prev.categories);
-    const freshness = freshnessLabel({ seenBefore, streak, changePct: change, saturatePct: CATEGORY_SATURATE_PCT });
+    const unverified = !seenBefore && shallowHistory; // unseen, but the record is too new to prove "first"
+    const freshness = freshnessLabel({ seenBefore, streak, changePct: change, saturatePct: CATEGORY_SATURATE_PCT, shallowHistory });
     const move = moveText(change);
-    const tail = freshness === 'Just smelling it'
-      ? ' It only just appeared among the trending groups.'
-      : freshness === "Everybody's already eating"
-        ? ' By now it is the headline, not the rumour.'
-        : ` It has been trending ${streak} day${streak === 1 ? '' : 's'} running.`;
+    const tail = unverified
+      ? ' Our snapshot record is only just starting, so freshness is ungraded for now.'
+      : freshness === 'Just smelling it'
+        ? ' It only just appeared among the trending groups.'
+        : freshness === "Everybody's already eating"
+          ? ' By now it is the headline, not the rumour.'
+          : ` It has been trending ${streak} day${streak === 1 ? '' : 's'} running.`;
     const count = c.coins_count != null ? c.coins_count : 'several';
     // The lead must agree with the freshness label: a first sighting is
     // a new shelf, not a crowded one. (Audit catch, 2026-12-03: the old
     // text called every shelf "getting crowded", then contradicted
     // itself with "it only just appeared" on first sightings.)
-    const lead = freshness === 'Just smelling it'
-      ? `${c.name} is a new shelf on the board: ${count} coins in this group are showing up in searches`
-      : freshness === "Everybody's already eating"
-        ? `${c.name} is the shelf getting crowded: ${count} coins in this group keep showing up in searches`
-        : `${c.name} is filling up: ${count} coins in this group keep showing up in searches`;
+    const lead = unverified
+      ? `${c.name} is on the board: ${count} coins in this group are showing up in searches`
+      : freshness === 'Just smelling it'
+        ? `${c.name} is a new shelf on the board: ${count} coins in this group are showing up in searches`
+        : freshness === "Everybody's already eating"
+          ? `${c.name} is the shelf getting crowded: ${count} coins in this group keep showing up in searches`
+          : `${c.name} is filling up: ${count} coins in this group keep showing up in searches`;
     return {
       kind: 'category',
       name: `The ${c.name} Special`,
@@ -452,11 +481,14 @@ function buildSpecials(trending, gainersById, prev, streaks) {
     const change = fromTrending != null ? fromTrending : (gainersById.get(item.id) != null ? gainersById.get(item.id) : null);
     const streak = streaks.coins[item.id] || 1;
     const seenBefore = Boolean(prev && prev.coins && item.id in prev.coins);
-    const freshness = freshnessLabel({ seenBefore, streak, changePct: change, saturatePct: COIN_SATURATE_PCT });
+    const unverified = !seenBefore && shallowHistory; // unseen, but the record is too new to prove "first"
+    const freshness = freshnessLabel({ seenBefore, streak, changePct: change, saturatePct: COIN_SATURATE_PCT, shallowHistory });
     const move = moveText(change);
     const label = `${item.name} (${String(item.symbol || '').toUpperCase()})`;
     let sentence;
-    if (freshness === 'Just smelling it') {
+    if (unverified) {
+      sentence = `${label} is on the most-searched list${move ? `, and it is ${move}` : ''}. Our snapshot record is only just starting, so this sighting carries no freshness verdict yet — a sighting, not a story yet.`;
+    } else if (freshness === 'Just smelling it') {
       sentence = `${label} appeared on the most-searched list for the first time in our snapshots${move ? `, and it is ${move}` : ''}. A first sighting is where narratives show up earliest — this is a sighting, not a story yet.`;
     } else if (freshness === "Everybody's already eating") {
       sentence = streak >= 2
@@ -502,6 +534,9 @@ async function fetchCooking() {
 
   const today = utcDay();
   const prev = previousSnapshot(today);
+  // Fewer than 2 prior snapshot days = the record cannot prove a
+  // "first appearance" (it may have been wiped by a redeploy).
+  const shallowHistory = priorSnapshotDays(today).length < 2;
   let todaySnap = readSnapshot(today);
   if (!todaySnap) {
     const cont = prev && prev.day === utcDay(-1) ? prev : null;
@@ -517,7 +552,7 @@ async function fetchCooking() {
   }
   const streaks = { coins: todaySnap.coins || {}, categories: todaySnap.categories || {} };
 
-  const specials = buildSpecials(trending, gainersById, prev, streaks);
+  const specials = buildSpecials(trending, gainersById, prev, streaks, { shallowHistory });
   const payload = {
     stubbed: false,
     quiet: specials.length === 0,
@@ -553,6 +588,26 @@ function serveStatic(req, res, pathname) {
   fs.createReadStream(filePath).pipe(res);
 }
 
+/**
+ * The CoinGecko ids a /api/risk call may look up: the requested ids
+ * filtered to the desk's tracked Solana tokens (feeds.BY_ID), deduped,
+ * capped at 100. The tracked filter runs BEFORE the cap (Audit45 S8:
+ * the old slice(0, 25) ran over the raw top-100 ids first, so tracked
+ * tokens ranked below 25 — RENDER, JUP — never got their badge).
+ */
+function trackedRiskIds(raw) {
+  const seen = new Set();
+  const out = [];
+  for (const s of String(raw || '').split(',')) {
+    const id = s.trim().toLowerCase();
+    if (!/^[a-z0-9-]+$/.test(id) || seen.has(id) || !feeds.BY_ID.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
 // ---------- server ----------
 // Wallet Mirror (read-only, proof-gated): all routes live under /api/mirror/
 // in ./mirror/routes.js. The key stays server-side; nothing else changes.
@@ -571,8 +626,37 @@ const mirrorRoutes = createMirrorRoutes({
 });
 const MIRROR_PREFIX = require('./mirror/api').ROUTES.prefix;
 
+// Safe security headers on every response (API, Mirror and static
+// alike). CSP is deliberately NOT in this set yet: the desk has not
+// been proven under a content policy, and a wrong one the night
+// before a submission is worse than none — CSP is a post-submission
+// item (Audit45 SEC-HDRS).
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'x-frame-options': 'DENY',
+  'strict-transport-security': 'max-age=31536000',
+};
+
+// Last-resort guard: no single request (or stray async failure) may
+// take the whole process down (Audit45 B1).
+process.on('unhandledRejection', (err) => {
+  console.error(`[server] unhandled rejection kept alive: ${err && err.message}`);
+});
+
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+  let url;
+  try {
+    url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  } catch {
+    // A malformed request target or Host (e.g. "GET //") used to throw
+    // here; inside the async handler that became an unhandled
+    // rejection and the process exited (Audit45 B1, reproduced).
+    // Answer 400 and keep serving.
+    res.writeHead(400, { 'content-type': 'text/plain' });
+    return res.end('Bad request');
+  }
 
   if (url.pathname.startsWith(MIRROR_PREFIX)) return mirrorRoutes.handle(req, res, url);
 
@@ -643,8 +727,7 @@ const server = http.createServer(async (req, res) => {
     // the tracked tokens among the requested CoinGecko ids. A token
     // with no report is simply ABSENT from the map — the client shows
     // no badge rather than an invented one.
-    const idsParam = (url.searchParams.get('ids') || '')
-      .split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[a-z0-9-]+$/.test(s)).slice(0, 25);
+    const idsParam = trackedRiskIds(url.searchParams.get('ids'));
     const risks = {};
     await Promise.all(idsParam.map(async (id) => {
       const token = feeds.BY_ID.get(id);
@@ -743,13 +826,19 @@ const server = http.createServer(async (req, res) => {
   return serveStatic(req, res, url.pathname);
 });
 
-server.listen(PORT, () => {
-  console.log(`Long Tail entry listening on port ${PORT}`);
-  console.log(`CoinGecko: ${API_KEY ? `${API_PLAN} key configured` : 'keyless public access (rate-limited)'}`);
-  console.log(`Helius fallback: ${HELIUS_API_KEY ? 'configured (Mirror + Solana RPC)' : 'inactive (no HELIUS_API_KEY)'}`);
-  console.log(`RugCheck: keyless${RUGCHECK_API_KEY ? ' + API key' : ''} (risk badges + authorities) · Pyth benchmark: ${PYTH_API_KEY ? 'key set' : 'keyless attempt, CoinGecko fallback'}`);
-  if (FORCE.size) console.log(`UVU_FEED_FORCE active (test hook): ${[...FORCE].join(', ')}`);
-});
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`Long Tail entry listening on port ${PORT}`);
+    console.log(`CoinGecko: ${API_KEY ? `${API_PLAN} key configured` : 'keyless public access (rate-limited)'}`);
+    console.log(`Helius fallback: ${HELIUS_API_KEY ? 'configured (Mirror + Solana RPC)' : 'inactive (no HELIUS_API_KEY)'}`);
+    console.log(`RugCheck: keyless${RUGCHECK_API_KEY ? ' + API key' : ''} (risk badges + authorities) · Pyth benchmark: ${PYTH_API_KEY ? 'key set' : 'keyless attempt, CoinGecko fallback'}`);
+    if (FORCE.size) console.log(`UVU_FEED_FORCE active (test hook): ${[...FORCE].join(', ')}`);
+  });
+}
 
 // Clean shutdown on hosted platforms (they send SIGTERM on redeploy/scale-down).
 process.on('SIGTERM', () => server.close(() => process.exit(0)));
+
+// Test surface: the suites require() this file to drive the real
+// handler and the pure helpers without binding the production port.
+module.exports = { server, fetchMarketsPrimary, freshnessLabel, buildSpecials, trackedRiskIds };

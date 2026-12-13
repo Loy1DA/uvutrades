@@ -20,6 +20,11 @@ const { isSolanaAddress, base58Decode } = require('./address');
 
 const PURPOSE = 'Read-only Wallet Mirror ownership proof. This signature does not authorise any transaction.';
 
+// Challenge-store caps (Audit45 S7): per-address live challenges and
+// a global ceiling, both enforced oldest-first in issueChallenge.
+const MAX_CHALLENGES_PER_ADDRESS = 5;
+const MAX_CHALLENGES_GLOBAL = 1000;
+
 function messageFor({ address, domain, nonce, issuedAt }) {
   return [
     'UvU Trades — Wallet Mirror',
@@ -61,6 +66,14 @@ function createProofStore({
   function issueChallenge(address, siteDomain = domain) {
     if (!isSolanaAddress(address)) throw new MirrorError('INVALID_ADDRESS');
     sweep();
+    // Store caps (Audit45 S7): the challenge Map must not grow
+    // without bound — one address holds at most
+    // MAX_CHALLENGES_PER_ADDRESS live challenges (its oldest is
+    // evicted) and the whole store is capped oldest-first. Eviction
+    // only ever costs the evicted caller a fresh challenge request.
+    const mine = [...challenges.entries()].filter(([, c]) => c.address === address);
+    while (mine.length >= MAX_CHALLENGES_PER_ADDRESS) challenges.delete(mine.shift()[0]);
+    while (challenges.size >= MAX_CHALLENGES_GLOBAL) challenges.delete(challenges.keys().next().value);
     const nonce = crypto.randomBytes(16).toString('hex');
     const issuedAt = now();
     const message = messageFor({ address, domain: String(siteDomain).slice(0, 253), nonce, issuedAt });
@@ -137,4 +150,4 @@ function createProofStore({
   return { issueChallenge, verify, check, session, revoke, hasLive, _sizes: () => ({ challenges: challenges.size, proofs: proofs.size }) };
 }
 
-module.exports = { createProofStore, messageFor, PURPOSE };
+module.exports = { createProofStore, messageFor, PURPOSE, MAX_CHALLENGES_PER_ADDRESS, MAX_CHALLENGES_GLOBAL };

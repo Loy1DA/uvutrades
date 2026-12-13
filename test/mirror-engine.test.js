@@ -621,8 +621,8 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     const a1 = await svc.get(keypair().address).catch((e) => e);
     check('cache: an error is not cached (size 0)', a1.code === 'RATE_LIMITED' && svc._size() === 0);
   }
-  check('taxonomy (§11.6): TOO_BUSY_CAP is gone; the 15 wire codes are exactly the contract list', !('TOO_BUSY_CAP' in require('../mirror/errors').CODES)
-    && Object.keys(require('../mirror/errors').CODES).sort().join() === 'ADDRESS_MISMATCH,BAD_REQUEST,CHALLENGE_EXPIRED,CHALLENGE_UNKNOWN,INVALID_ADDRESS,MESSAGE_ALTERED,NONCE_REPLAYED,NOT_PROVEN,PLAN_UNAVAILABLE,PROOF_EXPIRED,RATE_LIMITED,SIGNATURE_INVALID,SIGNATURE_LENGTH,UPSTREAM_ERROR');
+  check('taxonomy (§11.6): TOO_BUSY_CAP is gone; the wire codes are exactly the contract list (proof + challenge-cap codes added by Audit45)', !('TOO_BUSY_CAP' in require('../mirror/errors').CODES)
+    && Object.keys(require('../mirror/errors').CODES).sort().join() === 'ADDRESS_MISMATCH,BAD_REQUEST,CHALLENGE_EXPIRED,CHALLENGE_RATE_LIMITED,CHALLENGE_UNKNOWN,INVALID_ADDRESS,MESSAGE_ALTERED,NONCE_REPLAYED,NOT_PROVEN,PLAN_UNAVAILABLE,PROOF_EXPIRED,PROOF_NOT_FOUND,PROOF_UNAVAILABLE,RATE_LIMITED,SIGNATURE_INVALID,SIGNATURE_LENGTH,UPSTREAM_ERROR');
   {
     const api = require('../mirror/api');
     check('api.js (§11.16 #1 + proof receipts, Eric 2026-12-05): routes = challenge, verify, session, logout, report, progress, txproof (no swaps); no capReason; skip keys per §11.4; META has range and error, not boundaryTx/empty',

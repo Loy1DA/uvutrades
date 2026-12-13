@@ -11,8 +11,10 @@
  * - Only the signature leaves the server — never a wallet address.
  * - A finished transaction never changes, so results are cached by
  *   signature for the life of the process.
- * - Every failure is an UPSTREAM_ERROR with a plain message; raw upstream
- *   bodies are never surfaced (they may echo request details).
+ * - Every failure is a PROOF_UNAVAILABLE (or PROOF_NOT_FOUND) with a
+ *   plain message in the proof path's own words — never the CoinGecko
+ *   UPSTREAM_ERROR reason (Audit45 S3); raw upstream bodies are never
+ *   surfaced (they may echo request details).
  */
 const { MirrorError } = require('./errors');
 const { base58Decode } = require('./address');
@@ -68,15 +70,15 @@ function createZillaClient({
         signal: ctrl.signal,
       });
     } catch (_err) {
-      if (ctrl.signal.aborted) throw new MirrorError('UPSTREAM_ERROR', `proof source did not respond within ${timeoutMs / 1000} s`);
-      throw new MirrorError('UPSTREAM_ERROR', 'proof source unreachable');
+      if (ctrl.signal.aborted) throw new MirrorError('PROOF_UNAVAILABLE', `proof source did not respond within ${timeoutMs / 1000} s`);
+      throw new MirrorError('PROOF_UNAVAILABLE', 'proof source unreachable');
     } finally {
       clearTimeout(timer);
     }
     let text = '';
     try { text = await res.text(); } catch (_e) { /* handled below as unreadable */ }
     const sid = (res.headers && typeof res.headers.get === 'function' && res.headers.get('mcp-session-id')) || sessionId || null;
-    if (!res.ok) throw new MirrorError('UPSTREAM_ERROR', `proof source answered HTTP ${res.status}`);
+    if (!res.ok) throw new MirrorError('PROOF_UNAVAILABLE', `proof source answered HTTP ${res.status}`);
     return { body: parseRpcBody(text), sessionId: sid };
   }
 
@@ -93,10 +95,10 @@ function createZillaClient({
     }
     const r = await rpc('tools/call', { name, arguments: args }, sid, 2);
     const result = r.body && r.body.result;
-    if (!result || result.isError) throw new MirrorError('UPSTREAM_ERROR', 'proof source returned an error');
+    if (!result || result.isError) throw new MirrorError('PROOF_UNAVAILABLE', 'proof source returned an error');
     const textPart = Array.isArray(result.content) ? result.content.find((c) => c && c.type === 'text') : null;
-    if (!textPart || typeof textPart.text !== 'string') throw new MirrorError('UPSTREAM_ERROR', 'proof source returned unreadable data');
-    try { return JSON.parse(textPart.text); } catch (_e) { throw new MirrorError('UPSTREAM_ERROR', 'proof source returned unreadable data'); }
+    if (!textPart || typeof textPart.text !== 'string') throw new MirrorError('PROOF_UNAVAILABLE', 'proof source returned unreadable data');
+    try { return JSON.parse(textPart.text); } catch (_e) { throw new MirrorError('PROOF_UNAVAILABLE', 'proof source returned unreadable data'); }
   }
 
   /** The trimmed on-chain record for one signature. Throws MirrorError. */
@@ -106,7 +108,7 @@ function createZillaClient({
     if (hit) return hit;
     const tx = await callTool(TOOL, { signature });
     if (!tx || typeof tx !== 'object' || typeof tx.slot !== 'number') {
-      throw new MirrorError('UPSTREAM_ERROR', 'transaction not found on-chain');
+      throw new MirrorError('PROOF_NOT_FOUND');
     }
     const proof = {
       signature: typeof tx.signature === 'string' ? tx.signature : signature,

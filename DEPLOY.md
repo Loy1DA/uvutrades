@@ -1,7 +1,7 @@
 # Deploy — UvU Trades (Long Tail entry)
 
 **Status: DEPLOYED and LIVE** at https://paper-desk-tc1w.onrender.com
-Repo: Loy1DA/uvutrades. Current check count: 767 (e2e 430 · Mirror 246 ·
+Repo: Loy1DA/uvutrades. Current check count: 788 (e2e 447 · Mirror 250 ·
 calibration 28 · feeds 63).
 
 ## What every host needs to know about this app

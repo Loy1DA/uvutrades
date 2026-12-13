@@ -10,6 +10,11 @@ const CODES = Object.freeze({
   PLAN_UNAVAILABLE: 'Wallet Mirror unavailable',
   RATE_LIMITED: 'CoinGecko rate limit reached. Try again in a minute.',
   UPSTREAM_ERROR: 'CoinGecko did not return wallet trades.',
+  // Proof-receipt failures (Audit45 S3): the proof path is not
+  // CoinGecko, so its errors must not wear the CoinGecko reason.
+  PROOF_UNAVAILABLE: 'The on-chain proof service did not answer.',
+  PROOF_NOT_FOUND: 'That transaction was not found on-chain.',
+  CHALLENGE_RATE_LIMITED: 'Too many sign-in challenges from this connection. Wait a few minutes and try again.',
   INVALID_ADDRESS: 'That is not a valid Solana address.',
   // Proof-verify failures (TE-5): each has its own reason.
   CHALLENGE_UNKNOWN: 'That sign-in challenge was not issued by this server. Request a new one.',

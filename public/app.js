@@ -693,7 +693,10 @@ async function loadMarkets() {
     // loaded list (filtered view, failed load) keeps trading on its
     // last real price — visibly marked stale — instead of snapping
     // back to entry and pretending to be flat.
-    if (!stubbed) {
+    // While the sample is loaded its positions keep the sample's own
+    // marks (see positionValue) — a live refresh must not stomp them
+    // with real prices (Audit45 S5).
+    if (!stubbed && !state.sample) {
       for (const p of state.positions) {
         const c = markets.find((m) => m.id === p.coinId);
         if (!c) continue;
@@ -760,6 +763,7 @@ async function loadMarkets() {
 // book's last known price in place (and sales pause once it goes
 // stale; see sellAvailability).
 async function refreshHeldPrices() {
+  if (state.sample) return; // sample positions keep the sample's own marks (Audit45 S5)
   const missing = state.positions.filter((p) => !markets.find((m) => m.id === p.coinId));
   if (!missing.length) return;
   try {
@@ -1166,9 +1170,11 @@ const STABLECOIN_IDS = new Set(['tether', 'usd-coin', 'dai', 'binance-usd', 'tru
   'openeden-open-dollar', 'rome-stablecoin',
   // Dollar tokens still offered a Paper buy after that fix. Ids only.
   'cygnus-finance-global-usd', 'good-game-us-dollar', 'rif-us-dollar', 'mgusd']);
-const STABLECOIN_SYMBOLS = new Set(['USDT', 'USDC', 'DAI', 'BUSD', 'TUSD', 'FDUSD', 'PYUSD', 'USDE', 'USDS', 'FRAX', 'LUSD', 'USDD', 'GHO', 'CRVUSD',
-  'RLUSD', 'USDG', 'USD1', 'USDF', 'BFUSD', 'USDGO', 'SOFIUSD', 'USDTB', 'USX', 'AUSD', 'FRXUSD', 'USD.INFRA', 'USD0']);
-const isStablecoin = (c) => STABLECOIN_IDS.has(c.id) || STABLECOIN_SYMBOLS.has(String(c.symbol || '').toUpperCase());
+// Id-only, per Eric's rule (Audit45 S10): the old symbol fallback
+// labelled any coin whose ticker matched a stablecoin's — FRAX the
+// governance token, DAI on PulseChain — as "pegged to $1, nothing to
+// trade". Symbols are not identities; only the curated id set counts.
+const isStablecoin = (c) => STABLECOIN_IDS.has(c.id);
 
 // A position is marked from the price book: the live list price when
 // its coin is on screen, otherwise the book's last fetched price for
@@ -1179,6 +1185,24 @@ const isStablecoin = (c) => STABLECOIN_IDS.has(c.id) || STABLECOIN_SYMBOLS.has(S
 // at a made-up price. Now, unrealized P&L and equity all read this
 // one function, so the three can never disagree.
 function positionValue(p) {
+  // While the scripted sample is on the desk, its positions mark at
+  // the sample's own final prices: the fiction is self-consistent
+  // (BTC entered at $99,800, marked at $100,450), while live prices
+  // (BTC wherever it actually trades today) painted absurd −50…−90%
+  // rows and a nonsense equity on first paint (Audit45 S5). Real
+  // desks never take this branch.
+  if (state.sample) {
+    const sp = SAMPLE_FINAL_PRICES[p.coinId] != null ? SAMPLE_FINAL_PRICES[p.coinId]
+      : (p.lastPrice != null ? p.lastPrice : null);
+    if (sp == null) return { now: null, stale: false, missing: true, pnl: 0, pnlPct: 0 };
+    return {
+      now: sp,
+      stale: true,
+      missing: false,
+      pnl: (sp - p.entryPrice) * p.qty,
+      pnlPct: p.entryPrice ? ((sp - p.entryPrice) / p.entryPrice) * 100 : 0,
+    };
+  }
   const { price, inList, fresh } = priceOf(p.coinId);
   const now = price != null ? price : (p.lastPrice != null ? p.lastPrice : null);
   if (now == null) return { now: null, stale: false, missing: true, pnl: 0, pnlPct: 0 };
@@ -3488,7 +3512,16 @@ async function verifyWalletSignature(pubkeyBase58, messageBytes, signatureBytes)
 
 function getSolanaProvider() {
   if (window.phantom && window.phantom.solana) return window.phantom.solana;
-  if (window.solana) return window.solana;
+  const p = window.solana;
+  // window.solana counts as a wallet only when it can connect. The
+  // page has a <section id="solana">, and named elements surface as
+  // window properties — without this shape check the section element
+  // itself was returned as the "provider", so every visitor without
+  // a wallet extension was told their wallet "doesn't look like a
+  // Solana wallet" instead of being offered the install path
+  // (Audit45 S4). A DOM element has no connect(); every real Solana
+  // provider does.
+  if (p && typeof p.connect === 'function') return p;
   return null;
 }
 
