@@ -668,5 +668,37 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
       hol && hol.totalHolders === 2_131_269 && reportFetches === 1);
   }
 
+  // ---- DexScreener launch board (block 6): boosts → best pairs ----
+  {
+    const boosts = [
+      { chainId: 'solana', tokenAddress: 'AAA', totalAmount: 500, url: 'https://dexscreener.com/solana/aaa' },
+      { chainId: 'ethereum', tokenAddress: 'BBB', totalAmount: 900, url: 'https://dexscreener.com/ethereum/bbb' },
+      { chainId: 'solana', tokenAddress: 'CCC', totalAmount: 100, url: 'https://dexscreener.com/solana/ccc' },
+    ];
+    const pairs = { pairs: [
+      { chainId: 'solana', baseToken: { address: 'AAA', name: 'Alpha', symbol: 'alp' }, priceUsd: '1.50', priceChange: { h24: 12.5 }, volume: { h24: 40000 }, liquidity: { usd: 5000 }, url: 'https://dexscreener.com/solana/p1' },
+      { chainId: 'solana', baseToken: { address: 'AAA', name: 'Alpha', symbol: 'alp' }, priceUsd: '1.55', priceChange: { h24: 13 }, volume: { h24: 90000 }, liquidity: { usd: 25000 }, url: 'https://dexscreener.com/solana/p2' },
+      { chainId: 'solana', baseToken: { address: 'CCC', name: 'Gamma', symbol: 'gam' }, priceUsd: '0.25', priceChange: { h24: -3 }, volume: { h24: 1000 }, liquidity: { usd: 800 }, url: 'https://dexscreener.com/solana/p3' },
+    ] };
+    const fetchImpl = router([
+      ['token-boosts', okJson(boosts)],
+      ['latest/dex/tokens', okJson(pairs)],
+    ]);
+    const rows = await feeds.dexBoostedLaunches(fetchImpl);
+    check('launches: only Solana boosts, in boost order, enriched from pairs',
+      rows.length === 2 && rows[0].address === 'AAA' && rows[1].address === 'CCC');
+    check('launches: the best pair wins by liquidity (price 1.55, vol 90k)',
+      rows[0].priceUsd === 1.55 && rows[0].volume24h === 90000 && rows[0].liquidityUsd === 25000);
+    check('launches: boost counts and change carry through',
+      rows[0].boosts === 500 && rows[0].change24h === 13 && rows[1].change24h === -3);
+    const down = await feeds.dexBoostedLaunches(async () => { throw new Error('down'); });
+    check('launches: a dead feed returns [] — the board goes quiet, never invents rows', down.length === 0);
+    const noPairs = await feeds.dexBoostedLaunches(router([
+      ['token-boosts', okJson(boosts)],
+      ['latest/dex/tokens', okJson({ pairs: null })],
+    ]));
+    check('launches: boosts with no pairs resolve to no rows', noPairs.length === 0);
+  }
+
   console.log(`\nAll ${passed} checks passed.`);
 })().catch((err) => { console.error(err.stack || err.message || err); process.exit(1); });

@@ -370,6 +370,24 @@ async function fetchSolana() {
 // for, never a recommendation.
 const DATA_DIR = process.env.UVU_DATA_DIR || path.join(__dirname, 'data');
 let cookingCache = { at: 0, payload: null };
+let launchesCache = { at: 0, payload: null };
+const LAUNCHES_CACHE_MS = 5 * 60_000; // the boosts board moves slowly; be gentle
+
+async function fetchLaunches() {
+  if (launchesCache.payload && Date.now() - launchesCache.at < LAUNCHES_CACHE_MS) {
+    return { ...launchesCache.payload, cached: true };
+  }
+  const launches = await feeds.dexBoostedLaunches(fetch);
+  const payload = {
+    stubbed: false,
+    quiet: launches.length === 0,
+    source: 'DexScreener — most-boosted Solana tokens',
+    fetchedAt: new Date().toISOString(),
+    launches,
+  };
+  launchesCache = { at: Date.now(), payload };
+  return payload;
+}
 const COOKING_CACHE_MS = 5 * 60_000; // trending moves slowly; be gentle on rate limits
 const COIN_SATURATE_PCT = 50;
 const CATEGORY_SATURATE_PCT = 15;
@@ -873,6 +891,29 @@ const server = http.createServer(async (req, res) => {
         source: 'CoinGecko trending unreachable — the kitchen is quiet right now',
         fetchedAt: new Date().toISOString(),
         specials: [],
+      }));
+    }
+  }
+
+  if (url.pathname === '/api/launches') {
+    try {
+      const payload = await fetchLaunches();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify(payload));
+    } catch (err) {
+      // Same degradation law as the kitchen: last good reading if we
+      // have one, otherwise a clean quiet state — never a crash.
+      console.warn(`[launches] DexScreener fetch failed (${err.message})`);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (launchesCache.payload) {
+        return res.end(JSON.stringify({ ...launchesCache.payload, stale: true }));
+      }
+      return res.end(JSON.stringify({
+        stubbed: false,
+        quiet: true,
+        source: 'DexScreener unreachable — the launch board is quiet right now',
+        fetchedAt: new Date().toISOString(),
+        launches: [],
       }));
     }
   }

@@ -2573,6 +2573,55 @@ function renderTmAlerts(coin) {
     btn.addEventListener('click', () => { removePriceAlert(btn.dataset.alertRemove); renderTmAlerts(coin); }));
 }
 
+// ---------------- launch board (gap audit Tier 0, block 6) --------
+// Discovery only: the most-boosted Solana tokens on DexScreener,
+// with the best pair's live numbers. The board never invents a row —
+// an empty or failed feed renders the quiet line, and the card's own
+// copy states that a boost is paid promotion, not endorsement.
+let launchesLoading = false;
+function renderLaunches(payload) {
+  const list = document.getElementById('launch-list');
+  const src = document.getElementById('launch-source');
+  if (!list || !payload) return;
+  const rows = Array.isArray(payload.launches) ? payload.launches : [];
+  if (src) {
+    src.textContent = payload.quiet
+      ? 'The launch board is quiet right now.'
+      : `${payload.source || 'DexScreener'} · as of ${payload.fetchedAt ? new Date(payload.fetchedAt).toLocaleTimeString() : '—'}${payload.stale ? ' (last good reading — the feed just failed)' : ''}`;
+  }
+  if (!rows.length) {
+    list.innerHTML = '<p class="muted">No boosted Solana launches to show right now.</p>';
+    return;
+  }
+  list.innerHTML = `<div class="table-wrap"><table>
+    <thead><tr><th>Token</th><th>Price</th><th>24h %</th><th>24h Volume</th><th>Liquidity</th><th>Boosts</th><th></th></tr></thead>
+    <tbody>${rows.map((r) => `
+      <tr>
+        <td><strong>${esc(r.name || '')}</strong> <span class="muted">${esc((r.symbol || '').toUpperCase())}</span></td>
+        <td>${fmtPrice(r.priceUsd)}</td>
+        <td class="${(r.change24h ?? 0) >= 0 ? 'pos' : 'neg'}">${fmtPct(r.change24h)}</td>
+        <td>${fmtBig(r.volume24h)}</td>
+        <td>${fmtBig(r.liquidityUsd)}</td>
+        <td>${r.boosts != null ? esc(String(r.boosts)) : '—'}</td>
+        <td>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">DexScreener ↗</a>` : ''}</td>
+      </tr>`).join('')}</tbody></table></div>`;
+}
+
+async function loadLaunches() {
+  if (launchesLoading) return;
+  launchesLoading = true;
+  try {
+    const res = await fetchWithTimeout('/api/launches');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    renderLaunches(await res.json());
+  } catch {
+    const src = document.getElementById('launch-source');
+    if (src) src.textContent = 'The launch board could not be reached — it will retry on the next refresh.';
+  } finally {
+    launchesLoading = false;
+  }
+}
+
 function habitReport() {
   const opens = state.log.filter((e) => e.type === 'open');
   const closes = state.log.filter((e) => e.type === 'close');
@@ -4584,6 +4633,7 @@ reconcileDeskBackup();
 renderPlanExecBanner(); // banners render their (empty) state at boot
 renderAlertBanner();
 loadMarkets();
+loadLaunches();
 loadCooking();
 loadSolana();
 loadMood();
@@ -4593,5 +4643,5 @@ renderLog();
 // no extra CoinGecko calls; the cooking endpoint caches server-side for 5
 // minutes). Pauses while the tab is hidden; the in-flight guards inside
 // loadMarkets / loadCooking keep a slow load from stacking.
-setInterval(() => { if (!document.hidden) { loadMarkets(); loadCooking(); loadSolana(); loadMood(); } }, 60_000);
+setInterval(() => { if (!document.hidden) { loadMarkets(); loadCooking(); loadSolana(); loadMood(); loadLaunches(); } }, 60_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadMarkets(); loadCooking(); } });

@@ -2836,6 +2836,34 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     check('size chips: the chip row returns in buy mode', gS('f-size-chips').style.display === '');
   }
 
+  // ---- launch board (gap audit Tier 0, block 6) ----
+  {
+    const tL = buildContext();
+    const gL = tL.getEl, runL = tL.run;
+    tL.setFetch(async (url) => {
+      if (url.includes('/api/launches')) {
+        return { ok: true, json: async () => ({ stubbed: false, quiet: false, source: 'DexScreener — most-boosted Solana tokens', fetchedAt: new Date().toISOString(), launches: [
+          { address: 'AAA', name: 'Alpha Launch', symbol: 'alp', priceUsd: 1.55, change24h: 13, volume24h: 90000, liquidityUsd: 25000, boosts: 500, url: 'https://dexscreener.com/solana/p2' },
+        ] }) };
+      }
+      return { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [], markets: [] }) };
+    });
+    await tick(); // let the boot-time loadLaunches settle before driving it
+    await runL('loadLaunches()');
+    check('launch board: a boosted token renders with its numbers and the outbound link',
+      gL('launch-list').innerHTML.includes('Alpha Launch') && gL('launch-list').innerHTML.includes('dexscreener.com/solana/p2') &&
+      gL('launch-source').textContent.includes('DexScreener'));
+    tL.setFetch(async (url) => url.includes('/api/launches')
+      ? { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'DexScreener unreachable — the launch board is quiet right now', fetchedAt: new Date().toISOString(), launches: [] }) }
+      : { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [], markets: [] }) });
+    await runL('loadLaunches()');
+    check('launch board: an empty feed renders the quiet state, no invented rows',
+      gL('launch-list').innerHTML.includes('No boosted Solana launches') && gL('launch-source').textContent.includes('quiet'));
+    const pageHtml4 = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    check('launch board: the card states on its face that a boost is paid promotion, not endorsement',
+      pageHtml4.includes('A boost is paid promotion on DexScreener'));
+  }
+
   // ---- market mood meter: the unavailable state is shown, never faked ----
   {
     const tM = buildContext();

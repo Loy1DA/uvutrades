@@ -869,6 +869,53 @@ function __resetFeedCaches() {
   pythFailAt = 0;
 }
 
+// ---------- DexScreener launch board (gap audit Tier 0, block 6) ---
+// The most-boosted Solana tokens on DexScreener right now. A boost is
+// PAID promotion on DexScreener — visibility, not endorsement — and
+// the client's copy says so on the board's face. Two keyless calls:
+// the boosts list, then one batched pairs lookup for the live
+// numbers (best pair per token by liquidity). Any failure returns
+// [] — the board renders its quiet state, never invented rows.
+const DEX_BOOSTS_URL = 'https://api.dexscreener.com/token-boosts/top/v1';
+async function dexBoostedLaunches(fetchImpl) {
+  try {
+    const res = await fetchImpl(DEX_BOOSTS_URL);
+    if (!res || !res.ok) return [];
+    const boosts = await res.json();
+    if (!Array.isArray(boosts)) return [];
+    const sol = boosts.filter((b) => b && b.chainId === 'solana' && b.tokenAddress).slice(0, 12);
+    if (!sol.length) return [];
+    const res2 = await fetchImpl(`https://api.dexscreener.com/latest/dex/tokens/${sol.map((b) => b.tokenAddress).join(',')}`);
+    if (!res2 || !res2.ok) return [];
+    const data = await res2.json();
+    const pairs = data && Array.isArray(data.pairs) ? data.pairs : [];
+    const bestByToken = new Map();
+    for (const p of pairs) {
+      if (!p || p.chainId !== 'solana' || !p.baseToken || !p.baseToken.address) continue;
+      const liq = p.liquidity && p.liquidity.usd != null ? p.liquidity.usd : 0;
+      const cur = bestByToken.get(p.baseToken.address);
+      if (!cur || liq > (cur.liquidity && cur.liquidity.usd != null ? cur.liquidity.usd : 0)) {
+        bestByToken.set(p.baseToken.address, p);
+      }
+    }
+    return sol.map((b) => {
+      const p = bestByToken.get(b.tokenAddress);
+      if (!p) return null;
+      return {
+        address: b.tokenAddress,
+        name: p.baseToken.name || b.tokenAddress,
+        symbol: p.baseToken.symbol || '',
+        priceUsd: numLike(p.priceUsd),
+        change24h: p.priceChange && p.priceChange.h24 != null ? numLike(p.priceChange.h24) : null,
+        volume24h: p.volume && p.volume.h24 != null ? numLike(p.volume.h24) : null,
+        liquidityUsd: p.liquidity && p.liquidity.usd != null ? numLike(p.liquidity.usd) : null,
+        boosts: b.totalAmount != null ? numLike(b.totalAmount) : null,
+        url: b.url || p.url || null,
+      };
+    }).filter(Boolean);
+  } catch { return []; }
+}
+
 module.exports = {
   __resetFeedCaches,
   TOKEN_MAP, BY_ID, BY_MINT, LLAMA_ONLY_IDS,
@@ -876,7 +923,7 @@ module.exports = {
   buildFallbackMarkets, attachLiquidity, searchFallback, fetchSolanaStatus,
   GT_BASE, gtTopPool, geckoTerminalCandles, geckoTerminalPoolStats,
   RUGCHECK_BASE, rugBand, rugcheckSummary, mintAuthorities, rugcheckRisk, solanaRpcCall,
-  insiderFacts, insiderWarningParts, rugcheckInsiders, holderFacts, rugcheckHolders, fetchRugReport,
+  insiderFacts, insiderWarningParts, rugcheckInsiders, holderFacts, rugcheckHolders, fetchRugReport, dexBoostedLaunches,
   PYTH_FEEDS, pythLatest, pythBtcBenchmark,
   fearGreed,
 };
