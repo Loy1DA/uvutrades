@@ -529,10 +529,33 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
     }
     const parts = feeds.insiderWarningParts(facts);
     check('insiders: warning names networks and says detected, never a share',
-      parts[0].includes('10 insider networks') && parts[0].includes('detected on this token') &&
+      parts.some((p) => p.includes('10 insider networks') && p.includes('detected on this token')) &&
       !parts.some((p) => /still hold|of supply/i.test(p)));
     check('insiders: a giant transfer network carries the airdrop caveat',
       parts.some((p) => p.includes('3,888 wallets') && p.includes('airdrop')));
+    // Audit50 re-check S-N6: with a 1,000+ wallet transfer network,
+    // the airdrop reading LEADS the line — the detection count no
+    // longer opens as a risk alarm on a blue-chip.
+    check('insiders S-N6: a giant transfer network leads with the airdrop reading (Audit50 re-check S-N6)',
+      parts[0].includes('airdrop') && parts[0].includes('3,888 wallets') &&
+      parts[1].includes('10 insider networks'));
+    {
+      // RENDER's shape from the re-check: one network, 19,280
+      // wallets, Good band — the line must open as information.
+      const render = feeds.insiderWarningParts(feeds.insiderFacts({
+        insiderNetworks: [{ id: 'r1', size: 19280, type: 'transfer', currentHolding: 1 }],
+      }));
+      check('insiders S-N6: a one-network blue-chip read leads with the airdrop sentence (Audit50 re-check S-N6)',
+        render.length === 2 && render[0].includes('19,280 wallets') && render[0].includes('airdrop') &&
+        render[1].includes('1 insider network') && render[1].includes('detected on this token'));
+      // Under 1,000 wallets there is no caveat to lead with: the
+      // detection part stands alone, first as before.
+      const small = feeds.insiderWarningParts(feeds.insiderFacts({
+        insiderNetworks: [{ id: 's1', size: 999, type: 'transfer', currentHolding: 1 }],
+      }));
+      check('insiders S-N6: under 1,000 wallets the detection part leads, uncaveated (Audit50 re-check S-N6)',
+        small.length === 1 && small[0].includes('detected on this token') && !small[0].includes('airdrop'));
+    }
     check('insiders: no warning part ever says bundler', parts.every((p) => !/bundler/i.test(p)));
 
     let reportCalls = 0;

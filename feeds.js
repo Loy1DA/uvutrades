@@ -686,11 +686,20 @@ function insiderWarningParts(facts) {
   // detection only — networks exist on this token, nothing about how
   // much of the supply they hold.
   const heldPart = ' detected on this token';
-  const parts = [`${facts.networks} insider network${facts.networks === 1 ? '' : 's'}${walletPart}${kindPart}${heldPart} (RugCheck)`];
+  const detection = `${facts.networks} insider network${facts.networks === 1 ? '' : 's'}${walletPart}${kindPart}${heldPart} (RugCheck)`;
+  // Audit50 re-check S-N6: when one transfer network spans 1,000+
+  // wallets, the airdrop reading LEADS the line. The facts don't
+  // change; the framing does — a blue-chip's detection count must
+  // not open as a risk alarm over a number that is usually a
+  // distribution (RENDER read "⚠ … 19,280 linked wallets" next to a
+  // Good band, the caveat trailing as a second clause).
   if (facts.largestTransferWallets != null && facts.largestTransferWallets >= 1000) {
-    parts.push(`one transfer network spans ${Number(facts.largestTransferWallets).toLocaleString('en-US')} wallets, a size that is often an airdrop distribution`);
+    return [
+      `one transfer network spans ${Number(facts.largestTransferWallets).toLocaleString('en-US')} wallets, a size that is often an airdrop distribution`,
+      detection,
+    ];
   }
-  return parts;
+  return [detection];
 }
 
 /**
