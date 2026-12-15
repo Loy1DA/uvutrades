@@ -207,22 +207,31 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   await getEl('trade-form')._handlers.submit({ preventDefault() {} })
   check('second position opened', run('state.positions.length') === 2 && run('state.cash') === 6_500);
 
-  // ---- price drop + auto-refresh repricing ----
+  // ---- price drop + auto-refresh: the stated plan EXECUTES ----
+  // This scenario used to close the position by hand at the dropped
+  // price. Since plans execute (gap audit Tier 0, block 4), the
+  // refresh that lands the $80 price sells the position itself, at
+  // its stated stop — the same fill at the same price, booked by the
+  // plan instead of by clicks. The manual-close path stays covered
+  // by the plan-free and partial-sell scenarios elsewhere here.
   t.setPayload({
     stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(),
     markets: [coin('surge-token', 'Surge Token', 'srg', 80, 12), coin('steady-token', 'Steady Token', 'std', 50, 1)],
   });
   t.getTimer().fn();
   await tick();
-  const pv = run("positionValue(state.positions.find(p => p.coinId === 'surge-token'))");
-  check('position repriced after refresh (P&L -$500)', pv.now === 80 && pv.pnl === -500);
-
-  // ---- close at a loss through the decision log ----
-  const posId = run("state.positions.find(p => p.coinId === 'surge-token').id");
-  run(`closePosition('${posId}')`);
-  run('setSellPct(100)'); // full exit intended (the box now opens on a 50% trim)
-  getEl('f-reason').value = 'Thesis broke; cutting per plan.';
-  await getEl('trade-form')._handlers.submit({ preventDefault() {} })
+  check('plan execution: the refresh sold the surge position at its stop (only the steady position remains)',
+    run('state.positions.length') === 1 && run('state.positions[0].coinId') === 'steady-token');
+  check('plan execution: the fill is the polled price, booked at -$500',
+    run("state.log.filter((e) => e.type === 'close').length") === 1 &&
+    run("state.log.find((e) => e.type === 'close').price") === 80 &&
+    run("state.log.find((e) => e.type === 'close').pnl") === -500);
+  check('plan execution: the log entry names itself — autoPlan stop, the plan flag, a through-stop verdict (the price gapped past the stop between polls)',
+    run("state.log.find((e) => e.type === 'close').autoPlan") === 'stop' &&
+    run("state.log.find((e) => e.type === 'close').flags.some((f) => f.includes('Plan executed — stop hit'))") === true &&
+    run("state.log.find((e) => e.type === 'close').planVerdict") === 'through stop');
+  check('plan execution: the banner over the positions card says what happened',
+    !getEl('plan-exec-banner').classList.contains('hidden') && getEl('plan-exec-banner').innerHTML.includes('Sold Surge Token'));
   check('realized P&L booked at -$500', run('state.realized') === -500);
   check('cash after close is $8,500', run('state.cash') === 8_500);
   check('close recorded for revenge detection', run("state.lastCloseByCoin['surge-token'].pnl") === -500);
@@ -453,7 +462,10 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   run("openTradeModal('surge-token')");
   getEl('f-size').value = '1000';
   getEl('f-reason').value = 'Search-section position.';
-  getEl('f-exit-target').value = '25'; getEl('f-exit-stop').value = '10';
+  // Target 50, not 25: this scenario is about repricing a filtered-out
+  // position, and since plans execute, a +30% refresh would sell a
+  // +25%-target position before the reprice could be observed.
+  getEl('f-exit-target').value = '50'; getEl('f-exit-stop').value = '10';
   await getEl('trade-form')._handlers.submit({ preventDefault() {} })
   typeSearch('quiet'); // surge-token now hidden from the table
   surgePrice = 130;
@@ -1260,9 +1272,16 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     await submit11e();
     planPrice = exitTo;
     await run11e('loadMarkets()');
-    run11e(`closePosition('${run11e('state.positions[0].id')}')`);
-    run11e('setSellPct(100)'); // full exit intended (the box opens on a 50% trim)
-    await submit11e();
+    // Since plans execute (gap audit Tier 0, block 4), the refresh
+    // itself closes the trips that touch the target (+25%) or the
+    // stop (−15%) — with the same verdicts the manual closes used to
+    // earn. Only the in-between trip (+5%) is still open for the
+    // manual close here.
+    if (run11e('state.positions.length')) {
+      run11e(`closePosition('${run11e('state.positions[0].id')}')`);
+      run11e('setSellPct(100)'); // full exit intended (the box opens on a 50% trim)
+      await submit11e();
+    }
     planPrice = 100;
     await run11e('loadMarkets()');
   };
@@ -1377,14 +1396,18 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     g14('f-coin-id').value !== 'tether' && !g14('trade-title').textContent.includes('Tether'));
   run14("openTradeModal('solx')");
   g14('f-size').value = '500';
-  g14('f-exit-stop').value = '10';
+  // Stop 60, not 10: this scenario parks the price at $51, and since
+  // plans execute (gap audit Tier 0, block 4) a 10% stop ($90) would
+  // sell the position on the refresh below, before the sell box could
+  // be tested. A 60% stop ($40) leaves the position held at $51.
+  g14('f-exit-stop').value = '60';
   await submit14();
   const pid14 = run14('state.positions[0].id');
   auditPrice = 51; // within 2% of the 7-day low (50)
   await run14('loadMarkets()');
   run14(`closePosition('${pid14}')`);
   run14('setSellPct(100)'); // full exit intended (the box now opens on a 50% trim)
-  check('sell box keeps the exit stop from the buy', g14('f-exit-stop').value === '10');
+  check('sell box keeps the exit stop from the buy', g14('f-exit-stop').value === '60');
   check('sell box warns about selling the bottom BEFORE confirm',
     g14('modal-flags').innerHTML.includes('Sold the bottom'));
   auditPrice = 100;
@@ -1397,7 +1420,7 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
   check('a partial sell seconds after entry is not a quick flip',
     flatRep.flipFlops.count === 0 && flatRep.flipFlops.total === 0);
   check('close log carries the plan that was sold under',
-    run14('state.log[state.log.length - 1].exitPlan') === 'stop 10%');
+    run14('state.log[state.log.length - 1].exitPlan') === 'stop 60%');
   run14("openTradeModal('solx')");
   check('no rapid re-entry after a partial sell (you never left)',
     !g14('modal-flags').innerHTML.includes('Rapid re-entry'));
@@ -2645,6 +2668,97 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     check('stop breach: no stored stop or too-short a series → no flag, ever',
       runB("stopBreachFlag({ symbol: 'sol', opens: [{ ts: 0, price: 100, sizeUsd: 100 }], exitStop: null, endTs: 999999999, candles: [] })") === null
       && runB("stopBreachFlag({ symbol: 'sol', opens: [{ ts: 0, price: 100, sizeUsd: 100 }], exitStop: -0.1, endTs: 999999999, candles: [{ ts: 0, open: 1, high: 1, low: 1, close: 1 }] })") === null);
+  }
+
+  // ---- plan execution: target, stop, and trailing stop fire on
+  // fresh prices; the guards (stale, placeholder, sample, no plan)
+  // never execute (gap audit Tier 0, block 4) ----
+  {
+    const tX = buildContext();
+    const gX = tX.getEl, runX = tX.run;
+    let pxPrice = 100;
+    tX.setFetch(async (url) => url.includes('/api/markets')
+      ? { ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [coinS('planx', 'PlanX', 'plx', pxPrice, 0, [90, 110])] }) }
+      : { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) });
+    await tick();
+    await runX('loadMarkets()');
+    const submitX = () => gX('trade-form')._handlers.submit({ preventDefault() {} });
+    const buyX = async (fields) => {
+      runX("openTradeModal('planx')");
+      gX('f-size').value = '1000';
+      gX('f-exit-target').value = fields.target || '';
+      gX('f-exit-stop').value = fields.stop || '';
+      gX('f-exit-trail').value = fields.trail || '';
+      await submitX();
+    };
+
+    // Target fires.
+    await buyX({ target: '20' });
+    check('executor: the open log entry carries the plan incl. the trail field',
+      runX('state.log[0].exitTarget') === 0.2 && runX('state.log[0].exitTrail') === null);
+    pxPrice = 121; await runX('loadMarkets()');
+    check('executor: a fresh price through the target sells the whole position',
+      runX('state.positions.length') === 0 &&
+      runX("state.log[state.log.length - 1].autoPlan") === 'target' &&
+      Math.abs(runX('state.realized') - 210) < 1e-9);
+    check('executor: the target execution is judged past target (it filled beyond the line)',
+      runX('state.log[state.log.length - 1].planVerdict') === 'past target');
+
+    // Trail fires off the peak, not the entry.
+    pxPrice = 100; await runX('loadMarkets()');
+    await buyX({ trail: '10' });
+    check('executor: a trail-only plan stores its trail and no target/stop',
+      runX('state.positions[0].exitTrail') === 0.1 && runX('state.positions[0].exitTarget') === null &&
+      runX('state.positions[0].peakPrice') === 100);
+    pxPrice = 130; await runX('loadMarkets()');
+    check('executor: the peak follows fresh prices up (130) and the position rides',
+      runX('state.positions.length') === 1 && runX('state.positions[0].peakPrice') === 130);
+    pxPrice = 118; await runX('loadMarkets()'); // 130 × 0.9 = 117 — not yet
+    check('executor: a dip that stays above the trail line does not fire', runX('state.positions.length') === 1);
+    pxPrice = 116; await runX('loadMarkets()'); // through 117
+    check('executor: crossing the trail line sells, judged on plan for a trail-only plan',
+      runX('state.positions.length') === 0 &&
+      runX("state.log[state.log.length - 1].autoPlan") === 'trail' &&
+      runX('state.log[state.log.length - 1].planVerdict') === 'on plan' &&
+      runX("state.log[state.log.length - 1].flags.some((f) => f.includes('Plan executed — trailing stop hit'))") === true);
+
+    // Stop is judged before target when a wild print touches both.
+    pxPrice = 100; await runX('loadMarkets()');
+    await buyX({ target: '5', stop: '5' });
+    pxPrice = 94; await runX('loadMarkets()');
+    check('executor: the stop wins over the target when both are in reach (risk first)',
+      runX("state.log[state.log.length - 1].autoPlan") === 'stop');
+
+    // Guards: no plan → never; stale price → never; then a fresh
+    // price at the same level executes.
+    pxPrice = 100; await runX('loadMarkets()');
+    await buyX({});
+    pxPrice = 50; await runX('loadMarkets()');
+    check('executor: a position with no plan is never auto-sold', runX('state.positions.length') === 1);
+    runX(`closePosition('${runX('state.positions[0].id')}')`);
+    runX('setSellPct(100)');
+    await submitX();
+    pxPrice = 100; await runX('loadMarkets()'); // re-enter at $100 so the stop line is $90
+    await buyX({ stop: '10' });
+    pxPrice = 80;
+    runX('marketsFetchedAt = 0'); // the held price is now older than the poll
+    check('executor: a stale price never executes, even through the stop',
+      runX('runPlanExecutions().length') === 0 && runX('state.positions.length') === 1);
+    await runX('loadMarkets()'); // fresh $80 lands
+    check('executor: the same level on a fresh price executes',
+      runX('state.positions.length') === 0 && runX("state.log[state.log.length - 1].autoPlan") === 'stop');
+
+    // Guards: placeholder data and the sample never execute.
+    const tX2 = buildContext();
+    const runX2 = tX2.run;
+    tX2.setPayload({ stubbed: true, source: 'placeholder', fetchedAt: new Date().toISOString(), markets: [coinS('planx', 'PlanX', 'plx', 10, 0, [9, 11])] });
+    await tick();
+    runX2('state.positions.push({ id: "px1", coinId: "planx", symbol: "PLX", name: "PlanX", qty: 10, entryPrice: 100, openedAt: Date.now(), reason: "test", exitPlan: "stop 10%", exitTarget: null, exitStop: -0.1, exitTrail: null, flags: [], lots: [{ ts: Date.now(), qty: 10, price: 100 }] })');
+    await runX2('loadMarkets()');
+    check('executor: placeholder (stubbed) prices never execute',
+      runX2('state.positions.length') === 1 && runX2('runPlanExecutions().length') === 0);
+    runX2('state.sample = true');
+    check('executor: the scripted sample never executes', runX2('runPlanExecutions().length') === 0);
   }
 
   // ---- market mood meter: the unavailable state is shown, never faked ----

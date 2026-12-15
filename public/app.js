@@ -702,6 +702,7 @@ async function loadMarkets() {
         if (!c) continue;
         p.lastPrice = c.current_price;
         p.lastPriceAt = Date.now();
+        if (c.current_price > (p.peakPrice || p.entryPrice)) p.peakPrice = c.current_price; // the trailing stop's high-water mark
         const spark = sparkPrices(c);
         if (spark.length) { p.weekHigh = Math.max(...spark); p.weekLow = Math.min(...spark); }
       }
@@ -754,6 +755,7 @@ async function loadMarkets() {
   renderAccount();
   renderPositions();
   refreshHeldPrices();
+  runPlanExecutions(); // stated plans execute on the prices this poll landed — before the breach judge reads the episode
   refreshStopBreaches(); // hourly-candle stop judgments (server-cached; silent without data)
   loadRisk(); // RugCheck badges for the rows on screen (server-cached an hour)
 }
@@ -1556,7 +1558,8 @@ function renderPositions() {
     const avail = sellAvailability(p);
     return `<tr>
       <td><button type="button" class="token-link" data-token="${esc(p.coinId)}" title="Open the token view — chart, stats, due diligence"><strong>${esc(p.name)}</strong></button> <span class="muted">${esc(p.symbol.toUpperCase())}</span></td>
-      <td>${p.qty.toLocaleString('en-US', { maximumFractionDigits: 6 })} (${fmtUsd(p.qty * (now != null ? now : p.entryPrice), 2)}${missing ? ' at cost — no price seen yet' : ''})</td>
+      <td>${p.qty.toLocaleString('en-US', { maximumFractionDigits: 6 })} (${fmtUsd(p.qty * (now != null ? now : p.entryPrice), 2)}${missing ? ' at cost — no price seen yet' : ''})${(p.exitTarget != null || p.exitStop != null || p.exitTrail != null)
+        ? `<br><span class="muted small">Plan: ${esc(exitPlanText(p.exitTarget ?? null, p.exitStop ?? null, p.exitTrail ?? null))} — executes on a fresh price</span>` : ''}</td>
       <td>${fmtPrice(p.entryPrice)}</td>
       <td>${missing ? '—' : fmtPrice(now)}${stale ? ' <span class="muted small">(last known)</span>' : ''}</td>
       <td class="${pnlClass}">${missing ? '—' : `${fmtUsd(pnl)} (${fmtPct(pnlPct)})`}</td>
@@ -2287,15 +2290,21 @@ const EXIT_PCT_MSG = 'Target and stop are percents, not dollar prices. Enter 20 
 function readExitNumbers() {
   const tRaw = document.getElementById('f-exit-target').value.trim();
   const sRaw = document.getElementById('f-exit-stop').value.trim();
+  const trailEl = document.getElementById('f-exit-trail');
+  const trRaw = trailEl ? trailEl.value.trim() : '';
   if (tRaw !== '' && !/^(\d+\.?\d*|\.\d+)$/.test(tRaw)) return { error: EXIT_PCT_MSG };
   if (sRaw !== '' && !/^-?(\d+\.?\d*|\.\d+)$/.test(sRaw)) return { error: EXIT_PCT_MSG };
+  if (trRaw !== '' && !/^(\d+\.?\d*|\.\d+)$/.test(trRaw)) return { error: EXIT_PCT_MSG };
   const t = tRaw === '' ? null : Number(tRaw);
   const st = sRaw === '' ? null : Number(sRaw);
+  const tr = trRaw === '' ? null : Number(trRaw);
   if (t !== null && !(Number.isFinite(t) && t > 0)) return { error: 'Target must be a gain above 0% (e.g. 20), or left blank.' };
   if (st !== null && !(Number.isFinite(st) && st !== 0 && Math.abs(st) <= 100)) return { error: 'Stop must be a loss between 0% and 100% below entry (e.g. 10), or left blank.' };
+  if (tr !== null && !(Number.isFinite(tr) && tr > 0 && tr <= 100)) return { error: 'Trail must be a give-back between 0% and 100% from the peak (e.g. 15), or left blank.' };
   return {
     target: t === null ? null : t / 100,
     stop: st === null ? null : -Math.abs(st) / 100,
+    trail: tr === null ? null : tr / 100,
   };
 }
 
@@ -2304,10 +2313,11 @@ function fmtPlanPct(frac) {
 }
 
 // The readable form shown in the log, CSV, and report: "target 20%, stop 10%".
-function exitPlanText(target, stop) {
+function exitPlanText(target, stop, trail) {
   const parts = [];
   if (target != null) parts.push(`target ${fmtPlanPct(target)}`);
   if (stop != null) parts.push(`stop ${fmtPlanPct(stop)}`);
+  if (trail != null) parts.push(`trail ${fmtPlanPct(trail)}`);
   return parts.join(', ');
 }
 
@@ -2328,6 +2338,126 @@ function planVerdictFor(target, stop, pnlFrac) {
   // never said how much loss was acceptable.
   if (pnlFrac < 0 && !hasS) return 'unstopped loss';
   return 'on plan';
+}
+
+// ---------------- plan execution (gap audit Tier 0, block 4) ----------------
+// The plan fields used to be frozen at entry and only GRADED after a
+// manual exit. Now they execute: on every price poll, a position
+// whose stated target, stop, or trailing stop is touched by a FRESH
+// price is sold in full at that price, and the sale lands in the
+// decision log as a plan execution — same accounting as a manual
+// full close (cash, realized P&L, FIFO hold time, close flags), with
+// the plan's own flag line and verdict. The desk only executes while
+// it is open and looking at live prices: placeholder data, stale
+// prices, a damaged save, and the scripted sample never execute —
+// the same guards that pause manual trading, for the same reasons.
+let planExecNotices = [];
+
+function renderPlanExecBanner() {
+  const el = document.getElementById('plan-exec-banner');
+  if (!el) return;
+  if (!planExecNotices.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  el.innerHTML = '<strong>Your plan executed:</strong><br>' + planExecNotices.map(esc).join('<br>') +
+    '<br><span class="muted small">Tap to dismiss.</span>';
+  el.classList.remove('hidden');
+}
+const planExecBannerEl = document.getElementById('plan-exec-banner');
+if (planExecBannerEl) {
+  planExecBannerEl.addEventListener('click', () => { planExecNotices = []; renderPlanExecBanner(); });
+}
+
+/** A full close at the polled price, booked exactly like a manual one. */
+function autoClosePosition(p, priceNow, kind, now) {
+  const sellQty = p.qty;
+  if (!(sellQty > 0) || !(priceNow > 0)) return null;
+  const proceeds = sellQty * priceNow;
+  const pnl = (priceNow - p.entryPrice) * sellQty;
+  const closeFlags = computeCloseFlags(p, priceNow);
+  const planFlag = kind === 'target'
+    ? `Plan executed — target hit: sold at ${fmtPrice(priceNow)} (target ${fmtPlanPct(p.exitTarget)} over entry ${fmtPrice(p.entryPrice)})`
+    : kind === 'stop'
+      ? `Plan executed — stop hit: sold at ${fmtPrice(priceNow)} (stop ${fmtPlanPct(p.exitStop)} under entry ${fmtPrice(p.entryPrice)})`
+      : `Plan executed — trailing stop hit: sold at ${fmtPrice(priceNow)} (peak ${fmtPrice(p.peakPrice || p.entryPrice)}, trail ${fmtPlanPct(p.exitTrail)})`;
+  state.cash += proceeds;
+  state.realized += pnl;
+  state.lastCloseByCoin[p.coinId] = { ts: now, pnl, sizeUsd: sellQty * p.entryPrice };
+  state.lastClose = { ts: now, pnl, sizeUsd: sellQty * p.entryPrice };
+  state.lastFullCloseByCoin[p.coinId] = { ts: now, pnl }; // a plan exit is a full exit — it arms rapid re-entry like any other
+  let planVerdict = planVerdictFor(
+    p.exitTarget != null && Number.isFinite(p.exitTarget) ? p.exitTarget : null,
+    p.exitStop != null && Number.isFinite(p.exitStop) ? p.exitStop : null,
+    p.entryPrice ? pnl / (sellQty * p.entryPrice) : 0);
+  if (kind === 'trail' && planVerdict == null) planVerdict = 'on plan'; // a trail-only plan executed as written
+  if (!Array.isArray(p.lots) || !p.lots.length) p.lots = [{ ts: p.openedAt, qty: p.qty, price: p.entryPrice }];
+  let toConsume = sellQty;
+  let weightedHold = 0;
+  while (toConsume > 1e-12 && p.lots.length) {
+    const lot = p.lots[0];
+    const take = Math.min(lot.qty, toConsume);
+    weightedHold += take * (now - lot.ts);
+    lot.qty -= take;
+    toConsume -= take;
+    if (lot.qty <= 1e-12) p.lots.shift();
+  }
+  const holdMs = sellQty > 0 ? weightedHold / sellQty : now - p.openedAt;
+  const entry = {
+    ts: now, type: 'close', symbol: p.symbol, name: p.name, sizeUsd: proceeds, price: priceNow,
+    reason: `Auto exit — plan ${kind}`,
+    exitPlan: exitPlanText(
+      p.exitTarget != null && Number.isFinite(p.exitTarget) ? p.exitTarget : null,
+      p.exitStop != null && Number.isFinite(p.exitStop) ? p.exitStop : null,
+      p.exitTrail != null && Number.isFinite(p.exitTrail) ? p.exitTrail : null),
+    exitTarget: p.exitTarget != null && Number.isFinite(p.exitTarget) ? p.exitTarget : null,
+    exitStop: p.exitStop != null && Number.isFinite(p.exitStop) ? p.exitStop : null,
+    exitTrail: p.exitTrail != null && Number.isFinite(p.exitTrail) ? p.exitTrail : null,
+    pnl, holdMs, flags: [...closeFlags, planFlag], planVerdict, sellPct: 100,
+    openReasonCat: reasonCategory(p.reason), autoPlan: kind, slot: null, slotCached: false, wallet: walletKey,
+  };
+  state.log.push(entry);
+  state.positions = state.positions.filter((x) => x.id !== p.id);
+  state.lastTradeAt = now;
+  return entry;
+}
+
+/**
+ * One execution pass over the open positions, against the prices the
+ * last poll landed. Stop is judged before target before trail (risk
+ * first); the trail's high-water mark rises on every fresh price
+ * before its level is tested. Returns the executions it booked.
+ */
+function runPlanExecutions(now = Date.now()) {
+  if (state.sample || marketsStubbed) return [];
+  if (saveTradeBlockReason()) return [];
+  const hits = [];
+  for (const p of [...state.positions]) {
+    const target = p.exitTarget != null && Number.isFinite(p.exitTarget) && p.exitTarget > 0 ? p.exitTarget : null;
+    const stop = p.exitStop != null && Number.isFinite(p.exitStop) && p.exitStop < 0 ? p.exitStop : null;
+    const trail = p.exitTrail != null && Number.isFinite(p.exitTrail) && p.exitTrail > 0 ? p.exitTrail : null;
+    if (target == null && stop == null && trail == null) continue;
+    const { price, fresh } = priceOf(p.coinId);
+    if (!fresh || price == null) continue; // executions need a live price, never a stale one
+    if (trail != null) {
+      const peak = Math.max(p.peakPrice != null && Number.isFinite(p.peakPrice) ? p.peakPrice : p.entryPrice, price);
+      if (peak !== p.peakPrice) { p.peakPrice = peak; }
+    }
+    let kind = null;
+    if (stop != null && price <= p.entryPrice * (1 + stop)) kind = 'stop';
+    else if (target != null && price >= p.entryPrice * (1 + target)) kind = 'target';
+    else if (trail != null && price <= (p.peakPrice || p.entryPrice) * (1 - trail)) kind = 'trail';
+    if (!kind) continue;
+    const entry = autoClosePosition(p, price, kind, now);
+    if (entry) hits.push(entry);
+  }
+  if (hits.length) {
+    save('trade');
+    planExecNotices = hits.map((e) =>
+      `Sold ${e.name} — your plan's ${e.autoPlan} was hit at ${fmtPrice(e.price)} (plan: ${e.exitPlan}). It's in your decision log.`);
+    renderPlanExecBanner();
+    renderAccount();
+    renderPositions();
+    renderLog();
+  }
+  return hits;
 }
 
 function habitReport() {
@@ -2922,8 +3052,9 @@ function sellBlockReason(p) {
 
 // Lock (sell) or unlock (buy) the two plan boxes.
 function setExitLock(locked) {
-  ['f-exit-target', 'f-exit-stop'].forEach((id) => {
+  ['f-exit-target', 'f-exit-stop', 'f-exit-trail'].forEach((id) => {
     const el = document.getElementById(id);
+    if (!el) return;
     el.readOnly = locked;
     el.setAttribute('aria-readonly', locked ? 'true' : 'false');
   });
@@ -2937,7 +3068,7 @@ function setExitLock(locked) {
 
 // A record from before the number boxes: written text, no numbers.
 function isLegacyPlan(rec) {
-  return !!(rec && String(rec.exitPlan || '').trim() && rec.exitTarget == null && rec.exitStop == null);
+  return !!(rec && String(rec.exitPlan || '').trim() && rec.exitTarget == null && rec.exitStop == null && rec.exitTrail == null);
 }
 function showLegacyPlan(text) {
   const el = document.getElementById('f-exit-legacy');
@@ -2984,6 +3115,8 @@ function closePosition(positionId) {
   // plan: it is shown as written and never graded by guessing.
   form.querySelector('#f-exit-target').value = p.exitTarget != null ? String(Number((p.exitTarget * 100).toFixed(4))) : '';
   form.querySelector('#f-exit-stop').value = p.exitStop != null ? String(Number((Math.abs(p.exitStop) * 100).toFixed(4))) : '';
+  const trailBox = form.querySelector('#f-exit-trail');
+  if (trailBox) trailBox.value = p.exitTrail != null ? String(Number((p.exitTrail * 100).toFixed(4))) : '';
   setExitLock(true);
   showLegacyPlan(isLegacyPlan(p) ? p.exitPlan : '');
   clearChip();
@@ -3026,19 +3159,22 @@ async function runConfirm() {
   // on the position, so no edit to the page can change the verdict.
   let exitTarget = null;
   let exitStop = null;
+  let exitTrail = null;
   if (side === 'open') {
     const exitNums = readExitNumbers();
     if (exitNums.error) { alert(exitNums.error); return; }
     exitTarget = exitNums.target;
     exitStop = exitNums.stop;
+    exitTrail = exitNums.trail;
   } else {
     const held = state.positions.find((x) => x.id === document.getElementById('f-coin-id').value);
     if (held) {
       exitTarget = held.exitTarget != null && Number.isFinite(held.exitTarget) ? held.exitTarget : null;
       exitStop = held.exitStop != null && Number.isFinite(held.exitStop) ? held.exitStop : null;
+      exitTrail = held.exitTrail != null && Number.isFinite(held.exitTrail) ? held.exitTrail : null;
     }
   }
-  let exitPlan = exitPlanText(exitTarget, exitStop);
+  let exitPlan = exitPlanText(exitTarget, exitStop, exitTrail);
   const now = Date.now();
   // Coin, size, and sell percentage are read BEFORE the slot wait.
   // Cancel, Escape, an outside click, or opening another box bumps
@@ -3108,13 +3244,14 @@ async function runConfirm() {
     } else {
       state.positions.push({
         id: 'pos_' + now.toString(36) + Math.floor(Math.random() * 1e6).toString(36), coinId: coin.id, symbol: coin.symbol, name: coin.name,
-        qty, entryPrice: coin.current_price, openedAt: now, reason, exitPlan, exitTarget, exitStop, flags,
+        qty, entryPrice: coin.current_price, openedAt: now, reason, exitPlan, exitTarget, exitStop, exitTrail, flags,
         weekHigh, weekLow, lastPrice: coin.current_price, lastPriceAt: now,
+        peakPrice: coin.current_price, // the trailing stop's high-water mark, from entry
         lots: [{ ts: now, qty, price: coin.current_price }],
       });
     }
     state.cash -= sizeUsd;
-    state.log.push({ ts: now, type: 'open', symbol: coin.symbol, name: coin.name, sizeUsd, price: coin.current_price, reason, exitPlan, exitTarget, exitStop, flags, slot: slotAtConfirm, slotCached, wallet: walletKey });
+    state.log.push({ ts: now, type: 'open', symbol: coin.symbol, name: coin.name, sizeUsd, price: coin.current_price, reason, exitPlan, exitTarget, exitStop, exitTrail, flags, slot: slotAtConfirm, slotCached, wallet: walletKey });
   } else {
     const p = state.positions.find((x) => x.id === boxId);
     if (!p) return;
@@ -3160,7 +3297,7 @@ async function runConfirm() {
       if (lot.qty <= 1e-12) p.lots.shift();
     }
     const holdMs = sellQty > 0 ? weightedHold / sellQty : now - p.openedAt;
-    state.log.push({ ts: now, type: 'close', symbol: p.symbol, name: p.name, sizeUsd: proceeds, price: priceNow, reason, exitPlan, exitTarget, exitStop, pnl, holdMs, flags: closeFlags, planVerdict, sellPct: pctSold, openReasonCat: reasonCategory(p.reason), slot: slotAtConfirm, slotCached, wallet: walletKey });
+    state.log.push({ ts: now, type: 'close', symbol: p.symbol, name: p.name, sizeUsd: proceeds, price: priceNow, reason, exitPlan, exitTarget, exitStop, exitTrail, pnl, holdMs, flags: closeFlags, planVerdict, sellPct: pctSold, openReasonCat: reasonCategory(p.reason), slot: slotAtConfirm, slotCached, wallet: walletKey });
     if (pctSold >= 100) {
       state.positions = state.positions.filter((x) => x.id !== p.id);
     } else {

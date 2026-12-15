@@ -208,6 +208,7 @@
 
     <section class="card">
       <h2>Open paper positions</h2>
+      <div id="plan-exec-banner" class="banner banner-flag hidden"></div>
       <div class="table-wrap">
         <table id="positions-table">
           <thead>
@@ -387,7 +388,11 @@
         <label style="flex:1;min-width:0">Stop (%)
           <input id="f-exit-stop" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 10">
         </label>
+        <label style="flex:1;min-width:0">Trail (%)
+          <input id="f-exit-trail" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 15">
+        </label>
       </div>
+      <p class="muted small" style="margin:.3rem 0 .7rem">Stated plans EXECUTE: while this desk is open, a fresh price touching your target, your stop, or your trail (that % down from the highest price since entry) sells the whole position at that price and logs it as a plan execution.</p>
       <p id="f-exit-lock" class="muted small hidden" style="margin:-.35rem 0 .7rem">Locked — this is the plan set when the position was opened. A sale is judged against it.</p>
       <p id="f-exit-legacy" class="muted small hidden" style="margin:-.35rem 0 .7rem"></p>
       <div id="modal-flags" class="banner banner-flag hidden"></div>
