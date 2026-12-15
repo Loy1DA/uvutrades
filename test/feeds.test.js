@@ -454,6 +454,17 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
       && risk.topRisk === 'High holder concentration' && risk.lpLockedPct === 12.5);
     check('rugcheck: authorities come from the mint account (mint live, freeze renounced)', risk.mintAuthority === true && risk.freezeAuthority === false);
     check('rugcheck bands: low score reads Good, mid reads Caution', feeds.rugBand(7) === 'Good' && feeds.rugBand(50) === 'Caution' && feeds.rugBand(null) === null);
+    // Audit50 S3: a RugCheck zero is UNMEASURED, not a measured
+    // zero — the SOL panel printed "Liquidity locked: 0% of the
+    // pool" and "0 holders" as facts.
+    const zeroSummary = { tokenProgram: 'Tokenkeg', risks: [], score: 0, score_normalised: 0, lpLockedPct: 0 };
+    const fz = router([
+      ['api.rugcheck.xyz', okJson(zeroSummary)],
+      ['rpc.test', mintAccount(0, 0)],
+    ]);
+    const riskZ = await feeds.rugcheckRisk('ZEROTEST1111111111111111111111111111111111', { fetchImpl: fz, endpoints: RPC });
+    check('rugcheck: an lpLockedPct of 0 reads as unmeasured (null), never a fact (Audit50 S3)',
+      riskZ != null && riskZ.lpLockedPct === null);
   }
   {
     // RugCheck down, RPC up: the authority facts still serve.
@@ -474,8 +485,10 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
   console.log('RugCheck insider networks');
   feeds.__resetFeedCaches();
   {
-    // JUP-shaped full report: 10 networks still holding 6.49% of a
-    // 1e15-raw supply; the biggest a 3,888-wallet transfer network.
+    // JUP-shaped full report: 10 networks whose currentHolding sums
+    // to 6.49% of a 1e15-raw supply (a figure Audit50 B1 proved
+    // meaningless — currentHolding is not a share of supply); the
+    // biggest a 3,888-wallet transfer network.
     const fullReport = {
       token: { supply: '1000000000000000', decimals: 6 },
       graphInsidersDetected: 4008,
@@ -495,13 +508,29 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
     const facts = feeds.insiderFacts(fullReport);
     check('insiders: networks counted', facts.networks === 10);
     check('insiders: linked wallets counted', facts.wallets === 4008);
-    check('insiders: still-held share is sum(currentHolding) / supply', Math.abs(facts.stillHeldPct - 6.49) < 1e-9);
+    // Audit50 B1: RugCheck's currentHolding is NOT a share of total
+    // supply (the WIF fixture below has one network at 4.1× the
+    // whole supply), so no still-held percentage is ever produced.
+    check('insiders: still-held percentage is never computed (Audit50 B1)', facts.stillHeldPct === null);
     check('insiders: trade and transfer networks told apart', facts.types.trade === 4 && facts.types.transfer === 6);
     check('insiders: a clean report has no facts', feeds.insiderFacts({ insiderNetworks: [] }) === null);
     check('insiders: no report, no facts', feeds.insiderFacts(null) === null);
+    {
+      // The auditor's WIF numbers: a network whose currentHolding
+      // is 4.1× the total supply. The old math printed "still hold
+      // 411.9% of supply"; the fix must produce NO percentage.
+      const wif = feeds.insiderFacts({
+        token: { supply: 1_000_000_000, decimals: 0 },
+        insiderNetworks: [{ id: 'w1', size: 31, type: 'transfer', currentHolding: 4_100_000_000 }],
+      });
+      check('insiders: a network at 4.1× supply yields NO percentage (Audit50 B1, WIF numbers)',
+        wif != null && wif.stillHeldPct === null && wif.networks === 1 && wif.wallets === 31 &&
+        feeds.insiderWarningParts(wif).every((p) => !/%/.test(p)));
+    }
     const parts = feeds.insiderWarningParts(facts);
-    check('insiders: warning names networks and still-held share',
-      parts[0].includes('10 insider networks') && parts[0].includes('still hold 6.49% of supply'));
+    check('insiders: warning names networks and says detected, never a share',
+      parts[0].includes('10 insider networks') && parts[0].includes('detected on this token') &&
+      !parts.some((p) => /still hold|of supply/i.test(p)));
     check('insiders: a giant transfer network carries the airdrop caveat',
       parts.some((p) => p.includes('3,888 wallets') && p.includes('airdrop')));
     check('insiders: no warning part ever says bundler', parts.every((p) => !/bundler/i.test(p)));
@@ -515,8 +544,8 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
     const insiders = await feeds.rugcheckInsiders(JUP, { fetchImpl: f });
     check('insiders: the lane returns facts with ready warning parts',
       insiders.networks === 10 && insiders.warningParts.length === 2);
-    check('insiders: badge suffix carries the still-held share',
-      insiders.badgeSuffix === 'insider networks still hold 6.49%');
+    check('insiders: badge suffix is null — no percentage rides the badge (Audit50 B1)',
+      insiders.badgeSuffix === null);
     check('insiders: a flagged token reads report + graph', reportCalls === 1 && graphCalls === 1);
     await feeds.rugcheckInsiders(JUP, { fetchImpl: f });
     check('insiders: the 6h cache serves the second trade box', reportCalls === 1 && graphCalls === 1);
@@ -648,6 +677,10 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
       partial.top10Pct === null && partial.top1Pct === 50);
     check('holder facts: a report with no holder data at all yields null',
       feeds.holderFacts({ risks: [] }) === null && feeds.holderFacts(null) === null);
+    // Audit50 S3, holder side: zeros are unmeasured, not facts.
+    const zeroHolders = feeds.holderFacts({ totalHolders: 0, creator: 'CreatorWallet111', topHolders: [{ pct: 0 }, { pct: 5 }] });
+    check('holder facts: 0 holders and a 0% top holder read as unmeasured (Audit50 S3)',
+      zeroHolders != null && zeroHolders.totalHolders === null && zeroHolders.top1Pct === null && zeroHolders.top10Pct === null);
 
     // The insider read and the holder read share ONE report fetch.
     feeds.__resetFeedCaches();
@@ -663,7 +696,7 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
     const ins = await feeds.rugcheckInsiders(BONK, { fetchImpl: sharedFetch });
     const hol = await feeds.rugcheckHolders(BONK, { fetchImpl: sharedFetch });
     check('rugcheck: insider facts still parse through the shared report fetch',
-      ins && ins.networks === 1 && ins.wallets === 48 && ins.stillHeldPct === 1);
+      ins && ins.networks === 1 && ins.wallets === 48 && ins.stillHeldPct === null);
     check('rugcheck: holder facts ride the same fetch — the heavy report is downloaded once',
       hol && hol.totalHolders === 2_131_269 && reportFetches === 1);
   }
@@ -692,7 +725,12 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
     check('launches: boost counts and change carry through',
       rows[0].boosts === 500 && rows[0].change24h === 13 && rows[1].change24h === -3);
     const down = await feeds.dexBoostedLaunches(async () => { throw new Error('down'); });
-    check('launches: a dead feed returns [] — the board goes quiet, never invents rows', down.length === 0);
+    check('launches: a dead feed returns null — failure is never an empty board (Audit50 S4)',
+      down === null);
+    const badBoosts = await feeds.dexBoostedLaunches(router([
+      ['token-boosts', () => ({ ok: false, status: 503, json: async () => ({}) })],
+    ]));
+    check('launches: a non-200 boosts read is a failure too (Audit50 S4)', badBoosts === null);
     const noPairs = await feeds.dexBoostedLaunches(router([
       ['token-boosts', okJson(boosts)],
       ['latest/dex/tokens', okJson({ pairs: null })],

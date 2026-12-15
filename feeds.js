@@ -512,12 +512,16 @@ async function rugcheckSummary(mint, { fetchImpl = globalThis.fetch, base = RUGC
     .filter((r) => r && r.name)
     .map((r) => ({ name: String(r.name), level: r.level != null ? String(r.level) : null, description: r.description != null ? String(r.description) : '' }));
   const scoreNormalised = num(j.score_normalised);
+  // A zero lpLockedPct from RugCheck means UNMEASURED, not "nothing
+  // is locked" (Audit50 S3: SOL's panel stated "Liquidity locked:
+  // 0%" as a fact). Zero reads as no data, like any other absence.
+  const lpLocked = num(j.lpLockedPct);
   return {
     scoreNormalised,
     band: rugBand(scoreNormalised),
     risks,
     topRisk: risks.length ? risks[0].name : null,
-    lpLockedPct: num(j.lpLockedPct),
+    lpLockedPct: lpLocked != null && lpLocked > 0 ? lpLocked : null,
   };
 }
 
@@ -593,10 +597,14 @@ async function rugcheckRisk(mint, { fetchImpl = globalThis.fetch, apiKey = '', e
 // The summary above carries no insider data. The FULL report does:
 // `insiderNetworks` — clusters of wallets RugCheck believes moved
 // together, trade networks (wallets that traded the token together)
-// and transfer networks (wallets funded from the same source) —
-// each with `currentHolding` in raw units against the token's
-// total supply in the same payload, so the still-held share is
-// arithmetic: sum(currentHolding) / supply. The full report is
+// and transfer networks (wallets funded from the same source).
+// Each network carries a `currentHolding`, but that field is NOT a
+// share of total supply: in RugCheck's own WIF report one network's
+// currentHolding is 4.1× the token's whole supply, so dividing by
+// supply produced impossible figures (Audit50 B1 — WIF read "still
+// hold 411.9% of supply"). No still-held percentage is computed or
+// claimed anywhere; the facts carried are the network count, the
+// linked-wallet count, and the network types. The full report is
 // heavy, so it is fetched only when a trade box opens for ONE
 // token (never for the bulk badge pass) and cached six hours.
 // Wording law (Eric, 2026-12-15): these are trade/transfer
@@ -638,13 +646,10 @@ function insiderFacts(report) {
   const nets = (Array.isArray(report.insiderNetworks) ? report.insiderNetworks : [])
     .filter((n) => n && typeof n === 'object');
   if (!nets.length) return null;
-  const supply = numLike(report.token && report.token.supply);
-  let heldRaw = 0;
   let wallets = 0;
   let largestTransferWallets = 0;
   const types = {};
   for (const n of nets) {
-    heldRaw += numLike(n.currentHolding) || 0;
     const size = numLike(n.size) || 0;
     wallets += size;
     const type = n.type != null ? String(n.type).toLowerCase() : 'unknown';
@@ -657,16 +662,14 @@ function insiderFacts(report) {
   return {
     networks: nets.length,
     wallets: wallets > 0 ? wallets : graphWallets,
-    stillHeldPct: supply != null && supply > 0 ? (heldRaw / supply) * 100 : null,
+    // Always null (Audit50 B1): currentHolding is not a share of
+    // supply, so no still-held percentage exists to claim. The field
+    // stays in the payload so readers keep one shape.
+    stillHeldPct: null,
     types,
     largestTransferWallets: largestTransferWallets || null,
   };
 }
-
-const fmtHeldPct = (pct) => {
-  const s = pct < 0.1 ? pct.toFixed(3) : pct < 10 ? pct.toFixed(2) : pct.toFixed(1);
-  return `${s.replace(/\.?0+$/, '')}%`;
-};
 
 /**
  * The pre-trade warning fragments for insider facts, in the warning
@@ -679,8 +682,10 @@ function insiderWarningParts(facts) {
   if (facts.types && facts.types.transfer) kinds.push('transfer');
   const kindPart = kinds.length ? ` — ${kinds.join(' and ')} networks` : '';
   const walletPart = facts.wallets != null ? `, ${Number(facts.wallets).toLocaleString('en-US')} linked wallets` : '';
-  const heldPart = facts.stillHeldPct != null
-    ? ` still hold ${fmtHeldPct(facts.stillHeldPct)} of supply` : ' detected on this token';
+  // No still-held share is ever claimed (Audit50 B1): the wording is
+  // detection only — networks exist on this token, nothing about how
+  // much of the supply they hold.
+  const heldPart = ' detected on this token';
   const parts = [`${facts.networks} insider network${facts.networks === 1 ? '' : 's'}${walletPart}${kindPart}${heldPart} (RugCheck)`];
   if (facts.largestTransferWallets != null && facts.largestTransferWallets >= 1000) {
     parts.push(`one transfer network spans ${Number(facts.largestTransferWallets).toLocaleString('en-US')} wallets, a size that is often an airdrop distribution`);
@@ -724,8 +729,7 @@ async function rugcheckInsiders(mint, { fetchImpl = globalThis.fetch, base = RUG
   const insiders = facts ? {
     ...facts,
     warningParts: insiderWarningParts(facts),
-    badgeSuffix: facts.stillHeldPct != null
-      ? `insider networks still hold ${fmtHeldPct(facts.stillHeldPct)}` : null,
+    badgeSuffix: null, // the badge carried the still-held % — gone with it (Audit50 B1)
   } : null;
   rugInsiderCache.set(mint, { at: Date.now(), insiders });
   return insiders;
@@ -746,14 +750,21 @@ function holderFacts(report) {
   if (!report || typeof report !== 'object') return null;
   const holders = (Array.isArray(report.topHolders) ? report.topHolders : [])
     .filter((h) => h && typeof h === 'object');
-  const totalHolders = numLike(report.totalHolders);
+  // A zero totalHolders means RugCheck did not measure it, not that
+  // nobody holds the token (Audit50 S3: SOL's panel stated "0
+  // holders" as a fact). Zero reads as no data.
+  const rawTotalHolders = numLike(report.totalHolders);
+  const totalHolders = rawTotalHolders != null && rawTotalHolders > 0 ? rawTotalHolders : null;
   if (!holders.length && totalHolders == null) return null;
   const pctOf = (h) => numLike(h && h.pct);
   const top10 = holders.slice(0, 10);
   return {
     totalHolders,
-    top1Pct: holders.length ? pctOf(holders[0]) : null,
-    top10Pct: top10.length && top10.every((h) => pctOf(h) != null)
+    // A top holder at 0% is the same unmeasured zero (Audit50 S3):
+    // top1 nulls it, and one zero in the top 10 makes the top-10
+    // share unmeasurable rather than an understated sum.
+    top1Pct: holders.length ? (pctOf(holders[0]) || null) : null,
+    top10Pct: top10.length && top10.every((h) => { const v = pctOf(h); return v != null && v > 0; })
       ? top10.reduce((a, h) => a + pctOf(h), 0) : null,
     insiderHolders: holders.filter((h) => h.insider === true).length,
     creator: report.creator != null ? String(report.creator) : null,
@@ -874,19 +885,21 @@ function __resetFeedCaches() {
 // PAID promotion on DexScreener — visibility, not endorsement — and
 // the client's copy says so on the board's face. Two keyless calls:
 // the boosts list, then one batched pairs lookup for the live
-// numbers (best pair per token by liquidity). Any failure returns
-// [] — the board renders its quiet state, never invented rows.
+// numbers (best pair per token by liquidity). The return value keeps
+// failure and emptiness apart (Audit50 S4): null means the feed
+// FAILED (callers must not cache it or call the market quiet), an
+// array — possibly empty — is a real read of the board.
 const DEX_BOOSTS_URL = 'https://api.dexscreener.com/token-boosts/top/v1';
 async function dexBoostedLaunches(fetchImpl) {
   try {
     const res = await fetchImpl(DEX_BOOSTS_URL);
-    if (!res || !res.ok) return [];
+    if (!res || !res.ok) return null;
     const boosts = await res.json();
-    if (!Array.isArray(boosts)) return [];
+    if (!Array.isArray(boosts)) return null;
     const sol = boosts.filter((b) => b && b.chainId === 'solana' && b.tokenAddress).slice(0, 12);
     if (!sol.length) return [];
     const res2 = await fetchImpl(`https://api.dexscreener.com/latest/dex/tokens/${sol.map((b) => b.tokenAddress).join(',')}`);
-    if (!res2 || !res2.ok) return [];
+    if (!res2 || !res2.ok) return null;
     const data = await res2.json();
     const pairs = data && Array.isArray(data.pairs) ? data.pairs : [];
     const bestByToken = new Map();
@@ -913,7 +926,7 @@ async function dexBoostedLaunches(fetchImpl) {
         url: b.url || p.url || null,
       };
     }).filter(Boolean);
-  } catch { return []; }
+  } catch { return null; }
 }
 
 module.exports = {
