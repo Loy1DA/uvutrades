@@ -2152,6 +2152,30 @@ const pct1 = (frac) => `${(Math.abs(frac) * 100).toFixed(1)}%`;
 const round2 = (n) => (n == null || !Number.isFinite(n) ? null : Math.round(n * 100) / 100);
 const pct2 = (frac) => (frac == null || !Number.isFinite(frac) ? null : Math.round(frac * 10000) / 100);
 
+// Eric's ruling after the Audit50 re-check: a "Followed the plan"
+// credit that RESTS ON a trailing stop requires the trail to be a
+// real one — 1% or more. A 0.01% trail is a hair trigger, not a
+// plan: its exit still takes whatever verdict the numbers earn, but
+// it earns no plan credit. The credit rests on the trail when
+// striking the trail from the plan takes the on-plan verdict with
+// it; a credit the target or the stop earned stands even when a
+// small trail rides along.
+const PLAN_CREDIT_MIN_TRAIL = 0.01;
+function planCreditEarned(e, frac) {
+  const trail = e.exitTrail != null && Number.isFinite(e.exitTrail) ? e.exitTrail : null;
+  if (trail == null || trail >= PLAN_CREDIT_MIN_TRAIL) return true;
+  if (frac == null) {
+    // No cost basis to re-judge against: the credit rests on the
+    // trail when the trail is the plan's only number, or the desk
+    // executed the exit by the trail.
+    return !((e.exitTarget == null && e.exitStop == null) || e.autoPlan === 'trail');
+  }
+  return planVerdictFor(
+    e.exitTarget != null && Number.isFinite(e.exitTarget) ? e.exitTarget : null,
+    e.exitStop != null && Number.isFinite(e.exitStop) ? e.exitStop : null,
+    frac, null, {}) === 'on plan';
+}
+
 // Every credit instance in a slice of entries, oldest first. Pure
 // over the entries — the report scores its window slice with it, You
 // vs You scores both of its slices with it, and the Wallet Mirror runs
@@ -2175,8 +2199,10 @@ function creditsFor(entries) {
         stopPct: pct2(e.exitStop != null ? e.exitStop : null),
       };
       // The engine's own exit verdict, read the good way: the exit
-      // landed where the plan said exits land.
-      if (e.planVerdict === 'on plan') {
+      // landed where the plan said exits land. A sub-1% trail earns
+      // no credit for it (planCreditEarned) — the verdict stands,
+      // the hair trigger just isn't a plan.
+      if (e.planVerdict === 'on plan' && planCreditEarned(e, frac)) {
         out.push({ type: 'Followed the plan', ts: e.ts, entry: e,
           evidence: `${e.symbol.toUpperCase()} exit landed on plan (${fmtUsd(e.pnl)} on a ${exitPlanText(e.exitTarget, e.exitStop, e.exitTrail)} plan)`,
           data: planData });
@@ -2401,15 +2427,18 @@ function exitPlanText(target, stop, trail) {
 // against the trail's floor — the peak-relative exit level, passed
 // in as trailFloorFrac — instead of being called an "unstopped
 // loss", and a trail-only plan earns a verdict on a manual close
-// just as it does when the desk executes it. When the desk itself
-// executed the trail (opts.executedBy === 'trail'), the exit
-// happened where the plan said it would: on plan by construction.
+// just as it does when the desk executes it. A desk-executed trail
+// is judged by the same measurement (Audit50 re-check S-N4): the
+// old short-circuit stamped every executed trail "on plan" by
+// construction, so a fill that gapped 30% through a 10% trail read
+// as fidelity while a fixed stop in the same spot read "through
+// stop". Executed or not, the exit is measured against the floor
+// with the same half-percent slack.
 function planVerdictFor(target, stop, pnlFrac, trail, opts = {}) {
   const hasT = target != null && Number.isFinite(target);
   const hasS = stop != null && Number.isFinite(stop);
   const hasTr = trail != null && Number.isFinite(trail) && trail > 0;
   if (!hasT && !hasS && !hasTr) return null;
-  if (opts.executedBy === 'trail') return 'on plan';
   const TOL = 0.005;
   if (hasS && pnlFrac < stop - TOL) return 'through stop';
   if (hasT && pnlFrac > target + TOL) return 'past target';
@@ -2939,6 +2968,13 @@ function reportToText() {
   if (r.planVerdicts.judged) {
     lines.push(`Exit plans: ${r.planVerdicts.onPlan} of ${r.planVerdicts.judged} exits with a numeric plan landed on plan (${r.planVerdicts.pastTarget} ran past the target, ${r.planVerdicts.throughStop} fell through the stop${r.planVerdicts.unstoppedLoss ? `, ${r.planVerdicts.unstoppedLoss} lost with no stop in the plan` : ''})`);
   }
+  // The desk's own plan executions, printed from the closes that
+  // carry the note (Audit50 B2 moved the line out of the habit
+  // flags into planNote; the re-check found this export never
+  // actually printed it — now it does).
+  for (const e of state.log) {
+    if (e.type === 'close' && e.planNote) lines.push(`Plan: ${e.planNote}`);
+  }
   if (r.flipFlops.total) {
     lines.push(`Quick flips: ${r.flipFlops.count} of ${r.flipFlops.total} full exits came within 5 minutes of entry (partial exits never count — trimming isn't a flip)`);
   }
@@ -3275,8 +3311,10 @@ function setSizeUsd(usd) {
   // Round DOWN to the cent, never up (Audit50 S6): the All-cash chip
   // on $9,850.126 used to fill $9,850.13 — a size the account does
   // not have, refused at confirm. A chip fill never exceeds the
-  // amount it was computed from.
-  el.value = String(Math.floor(usd * 100) / 100);
+  // amount it was computed from. The epsilon keeps float edges
+  // honest (re-check N-S6): 0.29 stored as 28.999… cents used to
+  // floor to $0.28 — a cent UNDER, safe but wrong.
+  el.value = String(Math.floor(usd * 100 + 1e-9) / 100);
   updateSizeHint();
 }
 form.querySelectorAll('.size-chip').forEach((b) =>

@@ -2759,6 +2759,32 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       runX("planVerdictFor(null, null, -0.05, null)") === null &&
       runX("planVerdictFor(0.20, null, -0.055, 0.10, { executedBy: 'trail' })") === 'on plan');
 
+    // Audit50 re-check S-N4: an executed trail is MEASURED against
+    // its floor, not stamped on plan by construction — a fill that
+    // gaps far through the line is "through stop", exactly like a
+    // fixed stop in the same spot.
+    pxPrice = 100; await runX('loadMarkets()');
+    await buyX({ trail: '10' });
+    pxPrice = 105; await runX('loadMarkets()'); // peak 105 → trail line 94.5
+    pxPrice = 70; await runX('loadMarkets()');  // one poll gaps straight to −30%
+    check('executor S-N4: a trail execution that gaps to −30% is judged through stop, not on plan (Audit50 re-check S-N4)',
+      runX('state.positions.length') === 0 &&
+      runX("state.log[state.log.length - 1].autoPlan") === 'trail' &&
+      runX('state.log[state.log.length - 1].planVerdict') === 'through stop');
+    check('verdicts S-N4: the same measurement at the function — a −30% gap is through stop (Audit50 re-check S-N4)',
+      runX("planVerdictFor(null, null, -0.30, 0.10, { executedBy: 'trail', trailFloorFrac: -0.10 })") === 'through stop');
+    // And a −11% executed fill INSIDE the slack of its floor stays
+    // on plan: the stored peak (99) sits under the blended entry
+    // (100) — recorded before a later add-on lifted the average —
+    // so the 10% trail's floor is $89.10 and the gap fill at $89
+    // lands within the half-percent slack of it.
+    runX(`state.positions.push({ id: 'gapx', coinId: 'planx', symbol: 'PLX', name: 'PlanX', qty: 10, entryPrice: 100, peakPrice: 99, openedAt: Date.now(), reason: 'test', exitPlan: 'trail 10%', exitTarget: null, exitStop: null, exitTrail: 0.10, flags: [], lots: [{ ts: Date.now(), qty: 10, price: 100 }] })`);
+    pxPrice = 89; await runX('loadMarkets()');
+    check('executor S-N4: a −11% trail fill inside the slack of its peak-based floor stays on plan (Audit50 re-check S-N4)',
+      runX('state.positions.length') === 0 &&
+      runX("state.log[state.log.length - 1].autoPlan") === 'trail' &&
+      runX('state.log[state.log.length - 1].planVerdict') === 'on plan');
+
     // Stop is judged before target when a wild print touches both.
     pxPrice = 100; await runX('loadMarkets()');
     await buyX({ target: '5', stop: '5' });
@@ -2884,6 +2910,52 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     check('credits S1: the plan credit\'s evidence names the trail (Audit50 S1c)',
       runC("creditsFor(state.log).some((c) => c.type === 'Followed the plan' && c.evidence.includes('on a trail 10% plan'))") === true);
   }
+  {
+    // Eric's ruling on the Audit50 re-check's open question (§4):
+    // a "Followed the plan" credit that rests on a trailing stop
+    // requires a trail of 1% or more. Grok's repro — trail 0.01%,
+    // exit at −$5.00 stamped on plan and credited — must earn NO
+    // credit; a 1% trail earns it as before; a credit the stop or
+    // the target earned stands even with a hair trail riding along.
+    const tF = buildContext();
+    const runF = tF.run;
+    await tick();
+    const closeWith = (over) => JSON.stringify({
+      ts: Date.now() - 60000, type: 'close', coinId: 'tf', symbol: 'TF', name: 'TrailFloor',
+      sizeUsd: 995, price: 99.5, reason: '', exitPlan: '', exitTarget: null, exitStop: null,
+      exitTrail: null, pnl: -5, holdMs: 60000, flags: [], planVerdict: 'on plan', sellPct: 100, ...over,
+    });
+    const hasPlanCredit = () => runF("creditsFor(state.log).some((c) => c.type === 'Followed the plan')");
+    runF(`state.log = [${closeWith({ exitTrail: 0.0001 })}]`);
+    check('trail floor: a 0.01% trail exit earns NO Followed-the-plan credit (Eric\'s ruling, Audit50 re-check §4)',
+      hasPlanCredit() === false);
+    runF(`state.log = [${closeWith({ exitTrail: 0.01 })}]`);
+    check('trail floor: a 1% trail exit earns the plan credit as before (Eric\'s ruling, Audit50 re-check §4)',
+      hasPlanCredit() === true);
+    runF(`state.log = [${closeWith({ exitTrail: 0.10 })}]`);
+    check('trail floor: a 10% trail exit still earns the plan credit (Eric\'s ruling, Audit50 re-check §4)',
+      hasPlanCredit() === true);
+    runF(`state.log = [${closeWith({ exitTrail: 0.0001, exitStop: -0.10, sizeUsd: 920, price: 92, pnl: -80 })}]`);
+    check('trail floor: a credit the STOP earned stands with a 0.01% trail riding along (Eric\'s ruling, Audit50 re-check §4)',
+      hasPlanCredit() === true);
+    runF(`state.log = [${closeWith({ exitTrail: 0.0001, exitTarget: 0.20, sizeUsd: 1200, price: 120, pnl: 200 })}]`);
+    check('trail floor: a credit the TARGET earned stands with a 0.01% trail riding along (Eric\'s ruling, Audit50 re-check §4)',
+      hasPlanCredit() === true);
+    runF(`state.log = [${closeWith({ exitTrail: 0.0001, exitTarget: 0.20 })}]`);
+    check('trail floor: a loss whose on-plan verdict rests on the 0.01% trail earns no credit (Eric\'s ruling, Audit50 re-check §4)',
+      hasPlanCredit() === false);
+  }
+  {
+    // Audit50 re-check catch: the fix handoff said the text report
+    // prints a plan execution as "Plan: …" — reportToText never
+    // did. Now it does, from the close's planNote.
+    const tR = buildContext();
+    const runR = tR.run;
+    await tick();
+    runR(`state.log.push({ ts: Date.now() - 60000, type: 'close', coinId: 'rp', symbol: 'RP', name: 'ReportToken', sizeUsd: 900, price: 90, reason: '', exitPlan: 'stop 10%', exitTarget: null, exitStop: -0.1, exitTrail: null, pnl: -100, holdMs: 60000, flags: [], planNote: 'Plan executed — stop hit: sold at $90.00 (stop 10% under entry $100.00)', planVerdict: 'through stop', sellPct: 100 })`);
+    check('report export: the text report prints the plan-execution note as a Plan: line (Audit50 re-check)',
+      runR("reportToText().includes('Plan: Plan executed — stop hit')") === true);
+  }
 
   // ---- watchlist + price alerts (gap audit Tier 0, block 5) ----
   {
@@ -2982,6 +3054,17 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     runS('setSizeUsd(state.cash)');
     check('size chips: an all-cash fill rounds DOWN to the cent, never past the cash (Audit50 S6)',
       gS('f-size').value === '9850.12' && Number(gS('f-size').value) <= 9850.126);
+    // Re-check N-S6: the bare floor lost a cent on float edges —
+    // 0.29 stored as 28.999… cents floored to $0.28. The epsilon
+    // keeps the fill at the true cent, still never above the cash.
+    runS('setSizeUsd(0.29)');
+    const fill29 = gS('f-size').value;
+    runS('setSizeUsd(1.15)');
+    const fill115 = gS('f-size').value;
+    runS('setSizeUsd(8.2)');
+    const fill82 = gS('f-size').value;
+    check('size chips: float edges fill the true cent — 0.29, 1.15 and 8.2 keep their cent (re-check N-S6)',
+      fill29 === '0.29' && fill115 === '1.15' && fill82 === '8.2');
   }
 
   // ---- launch board (gap audit Tier 0, block 6) ----
