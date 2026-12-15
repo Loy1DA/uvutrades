@@ -815,6 +815,10 @@ async function loadRisk() {
       riskById = merged;
       renderScreener();
       updateRiskWarning();
+      if (tokenModalCoinId) { // the open token view refreshes its facts, not its chart
+        const c = tradeCoin(tokenModalCoinId);
+        if (c) { renderTokenStats(c); renderTokenDiligence(c); }
+      }
     }
   } catch { /* badges are a supplement; the desk runs without them */ }
   finally { riskLoading = false; }
@@ -858,6 +862,7 @@ async function ensureRiskFor(coinId) {
       riskById = { ...riskById, ...j.risks };
       renderScreener();
       updateRiskWarning();
+      renderTokenPanel(); // no-op unless the token view is open on this token
     }
   } catch { /* no data, no warning — absence stays absence */ }
 }
@@ -895,6 +900,253 @@ function updateRiskWarning() {
   el.textContent = text;
   el.classList.toggle('hidden', !text);
 }
+
+// ---------------- token view: chart + due diligence ----------------
+// One screen per token, opened from the screener or a position: the
+// chart with the trader's own buys and sells plotted on it, the
+// market numbers, and the due-diligence panel (RugCheck band, LP
+// lock, authorities, named risks, insider networks, holder facts).
+// Everything on it is data the desk already fetches — this view is
+// the surfacing, not a new feed (gap audit Tier 0, blocks 2 + 3).
+let tokenModalCoinId = null;
+let tokenChart = null;
+let tokenSeries = null;
+let tokenTf = '7d'; // '24h' | '7d'
+let tokenCandles = null; // hourly GT candles for the open token (null = did not answer)
+let tokenPool = null; // deepest-pool facts riding the candles answer
+let tokenChartSeq = 0;
+
+/**
+ * The chart's data, shaped purely so it can be tested without the
+ * chart library: real OHLC candles when GeckoTerminal answered,
+ * otherwise the hourly closes CoinGecko already ships in the row's
+ * sparkline (timestamps synthesized at the series' own step — hourly
+ * for a normal row, daily for a fallback row, whose resolution the
+ * row itself declares). The source is named on the returned object
+ * and printed under the chart: a line of closes never poses as
+ * candles.
+ */
+function chartPointsFor(coin, candles, tf) {
+  if (Array.isArray(candles) && candles.length >= 2) {
+    let pts = candles.map((c) => ({ time: Math.floor(c.ts / 1000), open: c.open, high: c.high, low: c.low, close: c.close }));
+    if (tf === '24h') { const cut = pts[pts.length - 1].time - 24 * 3600; pts = pts.filter((p) => p.time >= cut); }
+    if (pts.length >= 2) return { kind: 'candles', points: pts, source: 'Hourly candles · GeckoTerminal (CoinGecko onchain)' };
+  }
+  const closes = sparkPrices(coin);
+  if (closes.length >= 2) {
+    const daily = coin && coin.range_resolution === 'daily';
+    const step = daily ? 86_400 : 3600;
+    const nowSec = Math.floor(Date.now() / 1000);
+    let pts = closes.map((v, i) => ({ time: nowSec - (closes.length - 1 - i) * step, value: v }));
+    if (tf === '24h' && !daily) { const cut = pts[pts.length - 1].time - 24 * 3600; pts = pts.filter((p) => p.time >= cut); }
+    if (pts.length >= 2) {
+      return {
+        kind: 'line', points: pts,
+        source: daily
+          ? 'Daily closes · fallback feeds — candle data did not answer for this token, so the chart draws closes'
+          : 'Hourly closes · CoinGecko — candle data did not answer for this token, so the chart draws closes',
+      };
+    }
+  }
+  return { kind: null, points: [], source: null };
+}
+
+/** The trader's own opens/closes on this token, as chart markers. */
+function tradeMarkersFor(coin, points) {
+  if (!coin || !points.length) return [];
+  const first = points[0].time;
+  const last = points[points.length - 1].time;
+  const sym = String(coin.symbol || '').toLowerCase();
+  return state.log
+    .filter((e) => String(e.symbol || '').toLowerCase() === sym)
+    .map((e) => ({ e, time: Math.floor(e.ts / 1000) }))
+    .filter((m) => m.time >= first && m.time <= last)
+    .sort((a, b) => a.time - b.time)
+    .map((m) => (m.e.type === 'open'
+      ? { time: m.time, position: 'belowBar', color: '#14f195', shape: 'arrowUp', text: `Buy ${fmtPrice(m.e.price)}` }
+      : { time: m.time, position: 'aboveBar', color: '#ff5d7a', shape: 'arrowDown', text: `Sell ${fmtPrice(m.e.price)}` }));
+}
+
+function destroyTokenChart() {
+  if (tokenChart) { try { tokenChart.remove(); } catch { /* already gone */ } }
+  tokenChart = null;
+  tokenSeries = null;
+}
+
+function renderTokenChart() {
+  const host = document.getElementById('token-chart');
+  const note = document.getElementById('token-chart-note');
+  if (!host) return;
+  destroyTokenChart();
+  const coin = tokenModalCoinId ? tradeCoin(tokenModalCoinId) : null;
+  if (!coin) { if (note) note.textContent = ''; return; }
+  const data = chartPointsFor(coin, tokenCandles, tokenTf);
+  if (!data.kind) {
+    if (note) note.textContent = 'No chart data for this token yet — the desk has no price history to draw. The numbers below still stand.';
+    return;
+  }
+  if (typeof LightweightCharts === 'undefined') {
+    if (note) note.textContent = 'The chart library did not load — the numbers below still stand.';
+    return;
+  }
+  tokenChart = LightweightCharts.createChart(host, {
+    width: host.clientWidth || 640,
+    height: 260,
+    layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#9d9ab2' },
+    grid: { vertLines: { color: 'rgba(157,154,178,0.12)' }, horzLines: { color: 'rgba(157,154,178,0.12)' } },
+    timeScale: { timeVisible: true, secondsVisible: false },
+  });
+  if (data.kind === 'candles') {
+    tokenSeries = tokenChart.addCandlestickSeries({
+      upColor: '#14f195', downColor: '#ff5d7a', borderVisible: false,
+      wickUpColor: '#14f195', wickDownColor: '#ff5d7a',
+    });
+  } else {
+    tokenSeries = tokenChart.addLineSeries({ color: '#ff9435', lineWidth: 2 });
+  }
+  tokenSeries.setData(data.points);
+  const markers = tradeMarkersFor(coin, data.points);
+  if (markers.length) tokenSeries.setMarkers(markers);
+  tokenChart.timeScale().fitContent();
+  if (note) {
+    note.textContent = data.source + (markers.length
+      ? ` · ${markers.length} of your trades plotted` : ' · your trades on this token will plot here');
+  }
+}
+
+function renderTokenStats(coin) {
+  const el = document.getElementById('token-stats');
+  if (!el || !coin) return;
+  const rows = [];
+  const add = (k, v) => { if (v != null && v !== '') rows.push(`<div class="tstat"><span class="label">${k}</span><strong>${v}</strong></div>`); };
+  add('Price', fmtPrice(coin.current_price));
+  add('24h change', fmtPct(coin.price_change_percentage_24h));
+  if (coin.high_24h != null) add('24h high', fmtPrice(coin.high_24h));
+  if (coin.low_24h != null) add('24h low', fmtPrice(coin.low_24h));
+  add('24h volume', fmtBig(coin.total_volume));
+  add('Market cap', fmtBig(coin.market_cap));
+  if (coin.fully_diluted_valuation != null) add('Fully diluted value', fmtBig(coin.fully_diluted_valuation));
+  add('Liquidity (DexScreener)', fmtBig(coin.liquidity_usd));
+  if (tokenPool) {
+    add('Pool reserve', fmtBig(tokenPool.reserveUsd));
+    add('Pool 24h volume', fmtBig(tokenPool.volume24hUsd));
+    if (tokenPool.buys24h != null && tokenPool.sells24h != null) {
+      add('Pool buys / sells (24h)', `${Number(tokenPool.buys24h).toLocaleString('en-US')} / ${Number(tokenPool.sells24h).toLocaleString('en-US')}`);
+    }
+  }
+  el.innerHTML = rows.join('');
+}
+
+function renderTokenDiligence(coin) {
+  const el = document.getElementById('token-diligence');
+  if (!el || !coin) return;
+  const r = riskById[coin.id];
+  if (!r) {
+    el.innerHTML = '<h4>Due diligence</h4><p class="muted small">No RugCheck read for this token yet — absence of data, shown as absence.</p>';
+    return;
+  }
+  const lines = [];
+  if (r.band) lines.push(`<p><strong>RugCheck: ${esc(r.band)}</strong>${r.scoreNormalised != null ? ` · risk score ${r.scoreNormalised}/100 (higher = riskier)` : ''}</p>`);
+  if (r.lpLockedPct != null) lines.push(`<p>Liquidity locked: <strong>${Math.round(r.lpLockedPct)}%</strong> of the pool (RugCheck).</p>`);
+  if (r.mintAuthority != null) lines.push(r.mintAuthority
+    ? '<p>⚠ The creator can still mint new supply — your share can be diluted at any time.</p>'
+    : '<p>Mint authority renounced — the creator cannot print more supply.</p>');
+  if (r.freezeAuthority != null) lines.push(r.freezeAuthority
+    ? '<p>⚠ The creator can still freeze wallets — holders can be blocked from selling.</p>'
+    : '<p>Freeze authority renounced — the creator cannot freeze wallets.</p>');
+  if (Array.isArray(r.risks) && r.risks.length) {
+    lines.push(`<p class="muted small">Named risks: ${r.risks.slice(0, 6).map((x) => esc(x.name)).join(' · ')}</p>`);
+  }
+  // Insider networks: the server words these facts (linked wallets,
+  // still-held share, the airdrop caveat) — the panel only places
+  // them. They are trade/transfer networks, never "bundlers".
+  if (r.insiders && Array.isArray(r.insiders.warningParts) && r.insiders.warningParts.length) {
+    lines.push(`<p>Insider networks: ${esc(r.insiders.warningParts.join('; '))}.</p>`);
+  }
+  const h = r.holders;
+  if (h) {
+    const bits = [];
+    if (h.totalHolders != null) bits.push(`${Number(h.totalHolders).toLocaleString('en-US')} holders`);
+    if (h.top1Pct != null) bits.push(`top wallet holds ${Number(h.top1Pct).toFixed(1)}%`);
+    if (h.top10Pct != null) bits.push(`top 10 hold ${Number(h.top10Pct).toFixed(1)}%`);
+    if (bits.length) lines.push(`<p>Holders: ${bits.join(' · ')} (RugCheck).</p>`);
+    if (h.insiderHolders > 0) lines.push(`<p>${h.insiderHolders} of the top holders are flagged as insiders by RugCheck.</p>`);
+    if (h.creator) {
+      lines.push(`<p class="muted small">Creator wallet: ${esc(shortWallet(h.creator))}${h.creatorTokenCount != null ? ` · ${h.creatorTokenCount} token${h.creatorTokenCount === 1 ? '' : 's'} by this creator tracked by RugCheck` : ''}</p>`);
+    }
+  }
+  el.innerHTML = '<h4>Due diligence</h4>' + (lines.length ? lines.join('') : '<p class="muted small">RugCheck has a read on this token but no facts to show.</p>');
+}
+
+function renderTokenPanel() {
+  const coin = tokenModalCoinId ? tradeCoin(tokenModalCoinId) : null;
+  if (!coin) return;
+  const title = document.getElementById('token-title');
+  if (title) title.textContent = `${coin.name} (${(coin.symbol || '').toUpperCase()})`;
+  const priceLine = document.getElementById('token-price-line');
+  if (priceLine) priceLine.textContent = `${fmtPrice(coin.current_price)} · ${fmtPct(coin.price_change_percentage_24h)} in 24h`;
+  renderTokenStats(coin);
+  renderTokenDiligence(coin);
+  renderTokenChart();
+}
+
+async function openTokenModal(coinId) {
+  const coin = tradeCoin(coinId);
+  if (!coin) return;
+  tokenModalCoinId = coinId;
+  tokenCandles = null;
+  tokenPool = null;
+  const m = document.getElementById('token-modal');
+  if (m) m.classList.remove('hidden');
+  renderTokenPanel();
+  ensureRiskFor(coinId); // the single-token risk ask — insiders + holders ride it
+  const seq = ++tokenChartSeq;
+  try {
+    const res = await fetchWithTimeout(`/api/candles?id=${encodeURIComponent(coinId)}`);
+    if (!res.ok) return;
+    const j = await res.json();
+    if (seq !== tokenChartSeq || tokenModalCoinId !== coinId) return; // a newer view owns the panel
+    tokenCandles = Array.isArray(j.candles) ? j.candles : null;
+    tokenPool = j.pool || null;
+    renderTokenPanel();
+  } catch { /* the panel already renders from what the desk holds */ }
+}
+
+function closeTokenModal() {
+  tokenChartSeq += 1;
+  tokenModalCoinId = null;
+  destroyTokenChart();
+  const m = document.getElementById('token-modal');
+  if (m) m.classList.add('hidden');
+}
+
+const tokenModalEl = document.getElementById('token-modal');
+if (tokenModalEl) {
+  tokenModalEl.addEventListener('click', (e) => { if (e.target === tokenModalEl) closeTokenModal(); });
+}
+const tokenCloseBtn = document.getElementById('token-close');
+if (tokenCloseBtn) tokenCloseBtn.addEventListener('click', closeTokenModal);
+const tokenBuyBtn = document.getElementById('token-buy');
+if (tokenBuyBtn) {
+  tokenBuyBtn.addEventListener('click', () => {
+    const id = tokenModalCoinId;
+    closeTokenModal();
+    if (id) openTradeModal(id);
+  });
+}
+for (const [btnId, tf] of [['tf-24h', '24h'], ['tf-7d', '7d']]) {
+  const b = document.getElementById(btnId);
+  if (!b) continue;
+  b.addEventListener('click', () => {
+    tokenTf = tf;
+    document.getElementById('tf-24h').classList.toggle('chip-on', tf === '24h');
+    document.getElementById('tf-7d').classList.toggle('chip-on', tf === '7d');
+    renderTokenChart();
+  });
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && tokenModalCoinId) closeTokenModal();
+});
 
 // ---------------- market mood (Fear & Greed) ----------------
 // The Market Mood section's meter: the Fear & Greed Index as a
@@ -1159,7 +1411,7 @@ function renderScreener() {
   body.innerHTML = shown.map((c, i) => `
     <tr>
       <td>${screenerSort === 'cap' ? (c.market_cap_rank ?? '—') : i + 1}</td>
-      <td><strong>${esc(c.name)}</strong> <span class="muted">${esc((c.symbol || '').toUpperCase())}</span></td>
+      <td><button type="button" class="token-link" data-token="${esc(c.id)}" title="Open the token view — chart, stats, due diligence"><strong>${esc(c.name)}</strong></button> <span class="muted">${esc((c.symbol || '').toUpperCase())}</span></td>
       <td>${fmtPrice(c.current_price)}</td>
       <td class="${(c.price_change_percentage_24h ?? 0) >= 0 ? 'pos' : 'neg'}">${fmtPct(c.price_change_percentage_24h)}</td>
       <td>${fmtBig(c.total_volume)}</td>
@@ -1173,6 +1425,8 @@ function renderScreener() {
     </tr>`).join('');
   body.querySelectorAll('[data-trade]').forEach((btn) =>
     btn.addEventListener('click', () => openTradeModal(btn.dataset.trade)));
+  body.querySelectorAll('[data-token]').forEach((btn) =>
+    btn.addEventListener('click', () => openTokenModal(btn.dataset.token)));
   renderScreenerMore(visible.length);
 }
 
@@ -1301,7 +1555,7 @@ function renderPositions() {
     const pnlClass = missing ? 'muted' : pnl > 0 ? 'pos' : pnl < 0 ? 'neg' : 'muted';
     const avail = sellAvailability(p);
     return `<tr>
-      <td><strong>${esc(p.name)}</strong> <span class="muted">${esc(p.symbol.toUpperCase())}</span></td>
+      <td><button type="button" class="token-link" data-token="${esc(p.coinId)}" title="Open the token view — chart, stats, due diligence"><strong>${esc(p.name)}</strong></button> <span class="muted">${esc(p.symbol.toUpperCase())}</span></td>
       <td>${p.qty.toLocaleString('en-US', { maximumFractionDigits: 6 })} (${fmtUsd(p.qty * (now != null ? now : p.entryPrice), 2)}${missing ? ' at cost — no price seen yet' : ''})</td>
       <td>${fmtPrice(p.entryPrice)}</td>
       <td>${missing ? '—' : fmtPrice(now)}${stale ? ' <span class="muted small">(last known)</span>' : ''}</td>
@@ -1334,6 +1588,8 @@ function renderPositions() {
   }
   body.querySelectorAll('[data-close]').forEach((btn) =>
     btn.addEventListener('click', () => closePosition(btn.dataset.close)));
+  body.querySelectorAll('[data-token]').forEach((btn) =>
+    btn.addEventListener('click', () => openTokenModal(btn.dataset.token)));
 }
 
 // ---------------- decision-log export ----------------

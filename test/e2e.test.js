@@ -3127,6 +3127,78 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       srvBoard.length === 1 && srvBoard[0].price === 97_123.45 &&
       srvBoard[0].marketCap === '$1,900,000,000' && srvBoard[0].totalVolume === '$40,000,000');
   }
+  {
+    // Gap audit Tier 0, blocks 2 + 3 (2026-12-15): the token view —
+    // a real chart with the trader's own trades plotted, plus the
+    // due-diligence panel. The chart library itself is not loaded in
+    // this harness, so the checks drive the pure shaping functions
+    // and the panel rendering; the library's presence is asserted on
+    // the shipped files below.
+    const H = 3600_000;
+    const hourStart = Math.floor(Date.now() / H) * H;
+    const seedTV = {
+      'uvutrades.v1': JSON.stringify({
+        cash: 9000, realized: 0, positions: [],
+        log: [
+          { ts: hourStart - 2 * H, type: 'open', symbol: 'sol', name: 'Solana', sizeUsd: 750, price: 100, flags: [] },
+          { ts: hourStart - 1 * H, type: 'close', symbol: 'sol', name: 'Solana', sizeUsd: 800, price: 110, pnl: 50, flags: [] },
+          { ts: hourStart - 1 * H, type: 'open', symbol: 'btc', name: 'Bitcoin', sizeUsd: 100, price: 90000, flags: [] },
+        ],
+        lastCloseByCoin: {}, lastFullCloseByCoin: {}, lastClose: null, lastTradeAt: hourStart - H,
+      }),
+    };
+    const tV = buildContext(seedTV);
+    const gV = tV.getEl, runV = tV.run;
+    const candles48 = Array.from({ length: 48 }, (_, i) => ({ ts: hourStart - (47 - i) * H, open: 100, high: 110, low: 90, close: 105 }));
+    tV.sandbox.__candles48 = candles48;
+    const solRow = { id: 'solana', symbol: 'sol', name: 'Solana', current_price: 150, price_change_percentage_24h: 2, total_volume: 1_000_000_000, market_cap: 90_000_000_000, market_cap_rank: 5, liquidity_usd: 500_000_000, sparkline_in_7d: { price: Array.from({ length: 168 }, () => 150) } };
+    tV.sandbox.__solRow = solRow;
+    check('token view: real candles shape as candlesticks, and the 24h range keeps only the final day',
+      runV("chartPointsFor(__solRow, __candles48, '7d').kind") === 'candles' &&
+      runV("chartPointsFor(__solRow, __candles48, '7d').points.length") === 48 &&
+      runV("chartPointsFor(__solRow, __candles48, '24h').points.length") === 25);
+    check('token view: without candles the chart falls back to the CoinGecko hourly closes, labelled as closes',
+      runV("chartPointsFor(__solRow, null, '7d').kind") === 'line' &&
+      runV("chartPointsFor(__solRow, null, '7d').source").includes('CoinGecko') &&
+      runV("chartPointsFor({ id: 'x', symbol: 'x' }, null, '7d').kind") === null);
+    check("token view: the trader's own solana trades plot as markers; other tokens' trades do not",
+      runV("tradeMarkersFor(__solRow, chartPointsFor(__solRow, __candles48, '7d').points).length") === 2 &&
+      runV("tradeMarkersFor(__solRow, chartPointsFor(__solRow, __candles48, '7d').points)[0].shape") === 'arrowUp' &&
+      runV("tradeMarkersFor(__solRow, chartPointsFor(__solRow, __candles48, '7d').points)[1].shape") === 'arrowDown');
+    // The full panel: candles + pool facts from /api/candles, the
+    // single-token risk answer (band, LP lock, insiders, holders).
+    tV.setFetch(async (url) => {
+      const u = String(url);
+      if (u.includes('/api/candles')) return { ok: true, json: async () => ({ candles: candles48, pool: { reserveUsd: 5_000_000, volume24hUsd: 2_500_000, buys24h: 1840, sells24h: 1102, poolCreatedAt: '2024-02-03T04:05:06Z', poolName: 'SOL / USDC' }, source: 'GeckoTerminal hourly candles (CoinGecko onchain)' }) };
+      if (u.includes('/api/risk')) return { ok: true, json: async () => ({ risks: { solana: { scoreNormalised: 20, band: 'Good', risks: [{ name: 'Low liquidity', level: 'warn', description: '' }], topRisk: 'Low liquidity', lpLockedPct: 62, mintAuthority: false, freezeAuthority: false, insiders: { networks: 1, wallets: 48, stillHeldPct: 0.086, types: { transfer: 1 }, warningParts: ['1 insider network, 48 linked wallets — transfer networks still hold 0.086% of supply (RugCheck)'], badgeSuffix: 'insider networks still hold 0.086%' }, holders: { totalHolders: 2_131_289, top1Pct: 10.62, top10Pct: 40.34, insiderHolders: 0, creator: '9AhKqLR67hwapvG8SA2JFXaCshXc9nALJjpKaHZrsbkw', creatorTokenCount: null } } }, source: 'RugCheck' }) };
+      if (u.includes('/api/markets')) return { ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [solRow] }) };
+      return { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) };
+    });
+    await tick(10);
+    await runV('loadMarkets()');
+    await tick();
+    check('token view: screener rows carry the token-view opener',
+      gV('screener-body').innerHTML.includes('data-token="solana"'));
+    await runV("openTokenModal('solana')");
+    await tick(10);
+    check('token view: the title and price line name the token',
+      gV('token-title').textContent.includes('Solana (SOL)') && gV('token-price-line').textContent.includes('$150'));
+    check('token view: pool facts from the candles answer land in the stats grid',
+      gV('token-stats').innerHTML.includes('Pool buys / sells (24h)') && gV('token-stats').innerHTML.includes('1,840 / 1,102'));
+    check('token view: the diligence panel shows the LP lock, the insider line and the holder facts',
+      gV('token-diligence').innerHTML.includes('Liquidity locked:') && gV('token-diligence').innerHTML.includes('62%') &&
+      gV('token-diligence').innerHTML.includes('transfer networks still hold 0.086%') &&
+      gV('token-diligence').innerHTML.includes('2,131,289 holders') && gV('token-diligence').innerHTML.includes('top 10 hold 40.3%'));
+    check('token view: the insider wording never says "bundlers"',
+      !gV('token-diligence').innerHTML.toLowerCase().includes('bundler'));
+    check('token view: without the chart library the panel says so and still stands (the live page ships it)',
+      gV('token-chart-note').textContent.includes('chart library did not load'));
+    const pageHtml2 = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    check('token view: the page loads the vendored Lightweight Charts build before app.js, and the file ships',
+      pageHtml2.indexOf('lightweight-charts.standalone.production.js') !== -1 &&
+      pageHtml2.indexOf('lightweight-charts.standalone.production.js') < pageHtml2.indexOf('src="app.js"') &&
+      fs.existsSync(path.join(__dirname, '..', 'public', 'lightweight-charts.standalone.production.js')));
+  }
 
   console.log(`\nAll ${passed} checks passed.`);
 })().catch((err) => { console.error(err.message || err); process.exit(1); });

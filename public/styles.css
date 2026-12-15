@@ -324,3 +324,15 @@ footer { border-top: 1px solid var(--line); padding: 1rem 1.5rem 2rem; color: va
 
 /* Search-result token thumbnails (CoinGecko /search thumb, audit §2 #12) */
 .search-thumb { vertical-align: -3px; border-radius: 50%; }
+
+/* Token view: chart + stats + due diligence (gap audit Tier 0, blocks 2–3) */
+.token-link { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.token-link:hover strong { text-decoration: underline; }
+.token-card { max-width: 760px; width: min(760px, 94vw); }
+.token-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.token-price-line { font-size: 1.05rem; font-weight: 700; margin: .2rem 0 .5rem; }
+.token-chart { width: 100%; height: 260px; margin: .5rem 0 .2rem; }
+.token-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: .55rem .9rem; margin: .7rem 0 .2rem; }
+.token-stats .tstat .label { display: block; color: var(--muted); font-size: .78rem; }
+.token-diligence h4 { margin: .9rem 0 .3rem; }
+.token-diligence p { margin: .28rem 0; }

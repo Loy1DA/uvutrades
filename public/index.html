@@ -401,6 +401,33 @@
   </div>
 </div>
 
+<!-- Token view: the chart (TradingView Lightweight Charts, vendored,
+     Apache-2.0) fed by GeckoTerminal hourly candles when they answer
+     and by CoinGecko hourly closes when they don't, your own trades
+     plotted on it, and the due-diligence panel — the facts the desk
+     already fetches, finally on one screen. -->
+<div id="token-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card token-card">
+    <div class="token-head">
+      <h3 id="token-title">Token</h3>
+      <button type="button" id="token-close" class="btn btn-ghost btn-small">Close</button>
+    </div>
+    <p id="token-price-line" class="token-price-line"></p>
+    <div class="chip-row" role="group" aria-label="Chart range">
+      <button type="button" class="chip" id="tf-24h">24H</button>
+      <button type="button" class="chip chip-on" id="tf-7d">7D</button>
+    </div>
+    <div id="token-chart" class="token-chart"></div>
+    <p id="token-chart-note" class="muted small"></p>
+    <div id="token-stats" class="token-stats"></div>
+    <div id="token-diligence" class="token-diligence"></div>
+    <div class="modal-actions">
+      <button type="button" id="token-buy" class="btn btn-primary">Paper buy</button>
+    </div>
+    <p class="muted small">Chart: TradingView Lightweight Charts™ (Apache-2.0), fed as labelled on the chart. Risk and holder facts by RugCheck; pool facts by GeckoTerminal. Paper trading only.</p>
+  </div>
+</div>
+
 <!-- Reset confirmation: wiping the desk is one deliberate two-step, never one click -->
 <div id="reset-modal" class="modal hidden" role="dialog" aria-modal="true">
   <div class="modal-card">
@@ -419,6 +446,7 @@
   <p>Paper trading only — not financial advice. Data: <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko</a> · <a href="/legal">Privacy &amp; Terms</a></p>
 </footer>
 
+<script src="lightweight-charts.standalone.production.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
