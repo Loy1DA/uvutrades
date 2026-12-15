@@ -470,6 +470,78 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
     check('rugcheck: a missing mint account reads as unknown authorities (null), never as renounced', noAcct === null);
   }
 
+  // ---------- RugCheck insider networks (full report, trade-box only) ----------
+  console.log('RugCheck insider networks');
+  feeds.__resetFeedCaches();
+  {
+    // JUP-shaped full report: 10 networks still holding 6.49% of a
+    // 1e15-raw supply; the biggest a 3,888-wallet transfer network.
+    const fullReport = {
+      token: { supply: '1000000000000000', decimals: 6 },
+      graphInsidersDetected: 4008,
+      insiderNetworks: [
+        { id: 'airdrop-net', size: 3888, type: 'transfer', currentHolding: 50000000000000 },
+        { id: 't1', size: 30, type: 'trade', currentHolding: 4000000000000 },
+        { id: 't2', size: 25, type: 'trade', currentHolding: 3000000000000 },
+        { id: 't3', size: 20, type: 'trade', currentHolding: 2500000000000 },
+        { id: 't4', size: 15, type: 'trade', currentHolding: 2000000000000 },
+        { id: 'x1', size: 12, type: 'transfer', currentHolding: 1500000000000 },
+        { id: 'x2', size: 8, type: 'transfer', currentHolding: 900000000000 },
+        { id: 'x3', size: 5, type: 'transfer', currentHolding: 500000000000 },
+        { id: 'x4', size: 3, type: 'transfer', currentHolding: 300000000000 },
+        { id: 'x5', size: 2, type: 'transfer', currentHolding: 200000000000 },
+      ],
+    };
+    const facts = feeds.insiderFacts(fullReport);
+    check('insiders: networks counted', facts.networks === 10);
+    check('insiders: linked wallets counted', facts.wallets === 4008);
+    check('insiders: still-held share is sum(currentHolding) / supply', Math.abs(facts.stillHeldPct - 6.49) < 1e-9);
+    check('insiders: trade and transfer networks told apart', facts.types.trade === 4 && facts.types.transfer === 6);
+    check('insiders: a clean report has no facts', feeds.insiderFacts({ insiderNetworks: [] }) === null);
+    check('insiders: no report, no facts', feeds.insiderFacts(null) === null);
+    const parts = feeds.insiderWarningParts(facts);
+    check('insiders: warning names networks and still-held share',
+      parts[0].includes('10 insider networks') && parts[0].includes('still hold 6.49% of supply'));
+    check('insiders: a giant transfer network carries the airdrop caveat',
+      parts.some((p) => p.includes('3,888 wallets') && p.includes('airdrop')));
+    check('insiders: no warning part ever says bundler', parts.every((p) => !/bundler/i.test(p)));
+
+    let reportCalls = 0;
+    let graphCalls = 0;
+    const f = router([
+      ['/insiders/graph', () => { graphCalls += 1; return okJson([{ net_id: 'g1', network_type: 'transfer', nodes: [] }]); }],
+      ['api.rugcheck.xyz', () => { reportCalls += 1; return okJson(fullReport); }],
+    ]);
+    const insiders = await feeds.rugcheckInsiders(JUP, { fetchImpl: f });
+    check('insiders: the lane returns facts with ready warning parts',
+      insiders.networks === 10 && insiders.warningParts.length === 2);
+    check('insiders: badge suffix carries the still-held share',
+      insiders.badgeSuffix === 'insider networks still hold 6.49%');
+    check('insiders: a flagged token reads report + graph', reportCalls === 1 && graphCalls === 1);
+    await feeds.rugcheckInsiders(JUP, { fetchImpl: f });
+    check('insiders: the 6h cache serves the second trade box', reportCalls === 1 && graphCalls === 1);
+
+    // Clean token: null, and the graph is never asked.
+    feeds.__resetFeedCaches();
+    let cleanGraphCalls = 0;
+    const clean = await feeds.rugcheckInsiders(BONK, {
+      fetchImpl: router([
+        ['/insiders/graph', () => { cleanGraphCalls += 1; return okJson([]); }],
+        ['api.rugcheck.xyz', okJson({ token: { supply: '1000' }, insiderNetworks: [] })],
+      ]),
+    });
+    check('insiders: a clean token returns null', clean === null);
+    check('insiders: the graph is never asked about a clean token', cleanGraphCalls === 0);
+
+    // Lane down cold → null, never a throw; 400 absence → null.
+    feeds.__resetFeedCaches();
+    const down = await feeds.rugcheckInsiders(WIF, { fetchImpl: router([['api.rugcheck.xyz', () => { throw new Error('down'); }]]) });
+    check('insiders: RugCheck down → null, no invention', down === null);
+    feeds.__resetFeedCaches();
+    const absent = await feeds.rugcheckInsiders(WIF, { fetchImpl: router([['api.rugcheck.xyz', okJson({ error: 'not found' }, 400)]]) });
+    check('insiders: a 400 no-report answer → null', absent === null);
+  }
+
   // ---------- pre-submission upgrade: Pyth benchmark ----------
   console.log('Pyth benchmark');
   feeds.__resetFeedCaches();

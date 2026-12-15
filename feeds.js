@@ -514,6 +514,126 @@ async function rugcheckRisk(mint, { fetchImpl = globalThis.fetch, apiKey = '', e
   return risk;
 }
 
+// ---------- RugCheck insider networks (the full report) ----------
+// The summary above carries no insider data. The FULL report does:
+// `insiderNetworks` — clusters of wallets RugCheck believes moved
+// together, trade networks (wallets that traded the token together)
+// and transfer networks (wallets funded from the same source) —
+// each with `currentHolding` in raw units against the token's
+// total supply in the same payload, so the still-held share is
+// arithmetic: sum(currentHolding) / supply. The full report is
+// heavy, so it is fetched only when a trade box opens for ONE
+// token (never for the bulk badge pass) and cached six hours.
+// Wording law (Eric, 2026-12-15): these are trade/transfer
+// networks, never "bundlers" — a large transfer network can be an
+// airdrop distribution, and the warning says so when one is huge.
+const RUG_INSIDER_CACHE_MS = 6 * 3600_000;
+const rugInsiderCache = new Map(); // mint → { at, insiders|null }
+
+const numLike = (v) => (v != null && isFinite(Number(v)) ? Number(v) : null);
+
+/** Insider-network facts from a full RugCheck report, or null when none. */
+function insiderFacts(report) {
+  if (!report || typeof report !== 'object') return null;
+  const nets = (Array.isArray(report.insiderNetworks) ? report.insiderNetworks : [])
+    .filter((n) => n && typeof n === 'object');
+  if (!nets.length) return null;
+  const supply = numLike(report.token && report.token.supply);
+  let heldRaw = 0;
+  let wallets = 0;
+  let largestTransferWallets = 0;
+  const types = {};
+  for (const n of nets) {
+    heldRaw += numLike(n.currentHolding) || 0;
+    const size = numLike(n.size) || 0;
+    wallets += size;
+    const type = n.type != null ? String(n.type).toLowerCase() : 'unknown';
+    types[type] = (types[type] || 0) + 1;
+    if (type === 'transfer' && size > largestTransferWallets) largestTransferWallets = size;
+  }
+  // graphInsidersDetected counts the wallets in the graph, not the
+  // networks — a fallback wallet total when sizes are missing.
+  const graphWallets = numLike(report.graphInsidersDetected);
+  return {
+    networks: nets.length,
+    wallets: wallets > 0 ? wallets : graphWallets,
+    stillHeldPct: supply != null && supply > 0 ? (heldRaw / supply) * 100 : null,
+    types,
+    largestTransferWallets: largestTransferWallets || null,
+  };
+}
+
+const fmtHeldPct = (pct) => {
+  const s = pct < 0.1 ? pct.toFixed(3) : pct < 10 ? pct.toFixed(2) : pct.toFixed(1);
+  return `${s.replace(/\.?0+$/, '')}%`;
+};
+
+/**
+ * The pre-trade warning fragments for insider facts, in the warning
+ * line's own style. Empty when there are no facts.
+ */
+function insiderWarningParts(facts) {
+  if (!facts || !facts.networks) return [];
+  const kinds = [];
+  if (facts.types && facts.types.trade) kinds.push('trade');
+  if (facts.types && facts.types.transfer) kinds.push('transfer');
+  const kindPart = kinds.length ? ` — ${kinds.join(' and ')} networks` : '';
+  const walletPart = facts.wallets != null ? `, ${Number(facts.wallets).toLocaleString('en-US')} linked wallets` : '';
+  const heldPart = facts.stillHeldPct != null
+    ? ` still hold ${fmtHeldPct(facts.stillHeldPct)} of supply` : ' detected on this token';
+  const parts = [`${facts.networks} insider network${facts.networks === 1 ? '' : 's'}${walletPart}${kindPart}${heldPart} (RugCheck)`];
+  if (facts.largestTransferWallets != null && facts.largestTransferWallets >= 1000) {
+    parts.push(`one transfer network spans ${Number(facts.largestTransferWallets).toLocaleString('en-US')} wallets, a size that is often an airdrop distribution`);
+  }
+  return parts;
+}
+
+/**
+ * Insider facts for one mint, or null. When the report flags
+ * networks, the insiders graph is read too, to confirm the network
+ * types from the graph itself; a graph failure leaves the report's
+ * facts standing. Any other failure (rate limit included) serves
+ * the last good facts, or null — absence, never invention. The
+ * returned object carries the ready-made warning fragments and
+ * badge suffix so the client renders, never computes.
+ */
+async function rugcheckInsiders(mint, { fetchImpl = globalThis.fetch, base = RUGCHECK_BASE, apiKey = '' } = {}) {
+  const hit = rugInsiderCache.get(mint);
+  if (hit && Date.now() - hit.at < (hit.insiders ? RUG_INSIDER_CACHE_MS : GT_NEGATIVE_CACHE_MS)) return hit.insiders;
+  const headers = apiKey ? { 'X-API-KEY': apiKey } : {};
+  let facts = null;
+  try {
+    const report = await fetchJson(fetchImpl, `${base}/v1/tokens/${mint}/report`, { headers });
+    if (!report || typeof report !== 'object') throw new Error('Unexpected RugCheck payload');
+    facts = insiderFacts(report);
+    if (facts) {
+      try {
+        const graph = await fetchJson(fetchImpl, `${base}/v1/tokens/${mint}/insiders/graph`, { headers });
+        if (Array.isArray(graph) && graph.length && !facts.types.trade && !facts.types.transfer) {
+          const graphTypes = {};
+          for (const g of graph) {
+            const type = g && g.network_type != null ? String(g.network_type).toLowerCase() : 'unknown';
+            graphTypes[type] = (graphTypes[type] || 0) + 1;
+          }
+          facts = { ...facts, types: graphTypes };
+        }
+      } catch { /* enrichment only — the report's facts stand */ }
+    }
+  } catch {
+    if (hit && hit.insiders) return hit.insiders; // last good read beats silence
+    rugInsiderCache.set(mint, { at: Date.now(), insiders: null });
+    return null;
+  }
+  const insiders = facts ? {
+    ...facts,
+    warningParts: insiderWarningParts(facts),
+    badgeSuffix: facts.stillHeldPct != null
+      ? `insider networks still hold ${fmtHeldPct(facts.stillHeldPct)}` : null,
+  } : null;
+  rugInsiderCache.set(mint, { at: Date.now(), insiders });
+  return insiders;
+}
+
 // ---------- Pyth: real-time oracle prices + the BTC benchmark ----------
 // Hermes (hermes.pyth.network) serves the latest parsed price updates
 // and updates at a past timestamp — the pair is a 24h change. As of
@@ -609,6 +729,7 @@ function __resetFeedCaches() {
   gtPoolCache.clear();
   gtCandleCache.clear();
   rugCache.clear();
+  rugInsiderCache.clear();
   fngCache = { at: 0, value: null };
   pythFailAt = 0;
 }
@@ -620,6 +741,7 @@ module.exports = {
   buildFallbackMarkets, attachLiquidity, searchFallback, fetchSolanaStatus,
   GT_BASE, gtTopPool, geckoTerminalCandles,
   RUGCHECK_BASE, rugBand, rugcheckSummary, mintAuthorities, rugcheckRisk, solanaRpcCall,
+  insiderFacts, insiderWarningParts, rugcheckInsiders,
   PYTH_FEEDS, pythLatest, pythBtcBenchmark,
   fearGreed,
 };

@@ -805,7 +805,14 @@ async function loadRisk() {
     if (!res.ok) return;
     const j = await res.json();
     if (j && j.risks && typeof j.risks === 'object') {
-      riskById = { ...riskById, ...j.risks };
+      // The bulk pass carries no insider data; never let it overwrite
+      // an entry the trade box already enriched with it.
+      const merged = { ...riskById };
+      for (const [id, r] of Object.entries(j.risks)) {
+        merged[id] = merged[id] && merged[id].insiders && !r.insiders
+          ? { ...r, insiders: merged[id].insiders } : r;
+      }
+      riskById = merged;
       renderScreener();
       updateRiskWarning();
     }
@@ -817,7 +824,8 @@ function riskBadge(c) {
   const r = riskById[c.id];
   if (!r || !r.band) return '';
   const cls = r.band === 'Good' ? 'risk-good' : r.band === 'Caution' ? 'risk-caution' : 'risk-danger';
-  const title = r.topRisk ? `${r.band} — top risk: ${r.topRisk} (RugCheck)` : `${r.band} (RugCheck)`;
+  const title = (r.topRisk ? `${r.band} — top risk: ${r.topRisk} (RugCheck)` : `${r.band} (RugCheck)`)
+    + (r.insiders && r.insiders.badgeSuffix ? ` · ${r.insiders.badgeSuffix}` : '');
   return `<span class="risk-badge ${cls}" title="${esc(title)}">${r.band}</span>`;
 }
 
@@ -826,14 +834,17 @@ function riskBadge(c) {
 // reaches, so a token can sit in the screener with no badge and no
 // data loaded (most of the top 100), and a search-found token was
 // never in the bulk request at all. When a trade box opens, ask for
-// that token specifically; the answer renders through the same
-// updateRiskWarning path as bulk data. A token RugCheck has no
-// report for answers with silence — no warning, and never a
-// fabricated one. Once per token per session: a no-report answer
-// is an answer.
+// that token specifically — and the single-token ask is also where
+// the insider-network facts ride, because the full RugCheck report
+// behind them is fetched only here, for the one token being
+// traded, never in the bulk pass.
+// The answer renders through the same updateRiskWarning path as
+// bulk data. A token RugCheck has no report for answers with
+// silence — no warning, and never a fabricated one. Once per token
+// per session: a no-report answer is an answer.
 const riskRequested = new Set();
 async function ensureRiskFor(coinId) {
-  if (!coinId || riskById[coinId] || riskRequested.has(coinId)) return;
+  if (!coinId || riskRequested.has(coinId)) return;
   riskRequested.add(coinId);
   try {
     const res = await fetchWithTimeout(`/api/risk?ids=${encodeURIComponent(coinId)}`);
@@ -861,6 +872,11 @@ function riskWarningFor(coin) {
   if (!parts.length && r.band === 'Danger') {
     parts.push(`RugCheck rates this token Danger (risk score ${r.scoreNormalised}/100${r.topRisk ? ` — ${r.topRisk}` : ''})`);
   }
+  // Insider networks (full-report facts, fetched when the trade box
+  // opened): linked wallets and the share of supply they still
+  // hold. Advisory like everything in this line — and the server
+  // words them; the client only places them.
+  if (r.insiders && Array.isArray(r.insiders.warningParts)) parts.push(...r.insiders.warningParts);
   if (!parts.length) return '';
   return `⚠ Token risk (RugCheck): ${parts.join('; ')}. This is a paper trade, but the habit is the point — know it before you ape.`;
 }

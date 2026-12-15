@@ -731,6 +731,11 @@ const server = http.createServer(async (req, res) => {
     // with no report is simply ABSENT from the map — the client shows
     // no badge rather than an invented one.
     const idsParam = trackedRiskIds(url.searchParams.get('ids'));
+    // Insider networks ride ONLY the single-token ask — that ask is
+    // the trade box's path (the bulk badge pass always asks for many
+    // ids at once), and the full RugCheck report behind the insider
+    // facts is heavy. One token, one ticket, one read.
+    const wantInsiders = idsParam.length === 1;
     const risks = {};
     await Promise.all(idsParam.map(async (id) => {
       const token = feeds.BY_ID.get(id);
@@ -738,7 +743,20 @@ const server = http.createServer(async (req, res) => {
       const risk = await feeds.rugcheckRisk(token.mint, {
         apiKey: RUGCHECK_API_KEY, endpoints: SOLANA_ENDPOINTS,
       });
-      if (risk) risks[id] = risk;
+      let entry = risk;
+      if (wantInsiders) {
+        const insiders = await feeds.rugcheckInsiders(token.mint, { apiKey: RUGCHECK_API_KEY });
+        if (insiders) {
+          entry = {
+            ...(entry || {
+              scoreNormalised: null, band: null, risks: [], topRisk: null,
+              lpLockedPct: null, mintAuthority: null, freezeAuthority: null,
+            }),
+            insiders,
+          };
+        }
+      }
+      if (entry) risks[id] = entry;
     }));
     res.writeHead(200, { 'content-type': 'application/json' });
     return res.end(JSON.stringify({
