@@ -321,9 +321,10 @@ This entry was built entirely during the hackathon window (from 1 Dec):
   Greed meter.
 - The **first-visit sample preload**: a graded sample history loaded
   for new visitors, badged as a sample, one tap back to their own desk.
-- The **token view**: click any token for a real chart — GeckoTerminal
-  pool candles (24H / 7D), falling back to CoinGecko's own closes,
-  labelled either way and never dressed up as candles — with your own
+- The **token view**: click any token for a real chart — CoinGecko's
+  own hourly closes, upgraded to GeckoTerminal pool candles
+  (24H / 7D) when that feed answers, labelled either way and never
+  dressed up as candles — with your own
   buys and sells marked on it, the full stats grid, and a
   due-diligence panel: RugCheck band and named risks, LP lock,
   mint/freeze authority, the insider-network read, and holder facts
@@ -347,16 +348,16 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 ## Testing
 
-**916 checks, all passing**, in six zero-dependency suites:
+**938 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
-| Desk end-to-end | 523 | `npm test` |
+| Desk end-to-end | 542 | `npm test` |
 | Mirror (API + service) | 87 | `npm run test:mirror` |
 | Mirror engine | 146 | `node test/mirror-engine.test.js` |
 | Mirror proof receipts | 30 | `npm run test:proof` |
 | Calibration | 28 | `npm run test:calibration` |
-| Data feeds / failover | 102 | `npm run test:feeds` |
+| Data feeds / failover | 105 | `npm run test:feeds` |
 
 The calibration suite runs scripted trader archetypes through the
 grading engine to prove the scores separate them: a disciplined
