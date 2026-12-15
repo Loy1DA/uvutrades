@@ -309,6 +309,10 @@ async function fetchSearchPrimary(q) {
   const j = await res.json();
   const results = (Array.isArray(j.coins) ? j.coins : []).slice(0, 10).map((c) => ({
     id: c.id, name: c.name, symbol: c.symbol, market_cap_rank: c.market_cap_rank ?? null,
+    // The coin's thumbnail rides along (audit §2 #12: /search fields
+    // were stripped to four) — the results list shows the token's own
+    // icon instead of bare text.
+    thumb: c.thumb != null ? String(c.thumb) : null,
   }));
   const payload = { results };
   searchCache = { at: Date.now(), key: q, payload };
@@ -335,7 +339,8 @@ async function fetchSolana() {
   const pyth = await feeds.pythLatest({ apiKey: PYTH_API_KEY });
   const pythSol = pyth.get(feeds.PYTH_FEEDS.solana);
   const payload = {
-    slot: s.slot, epoch: s.epoch, tps: s.tps, source: s.source, fetchedAt: new Date().toISOString(),
+    slot: s.slot, epoch: s.epoch, epochProgressPct: s.epochProgressPct != null ? s.epochProgressPct : null,
+    tps: s.tps, source: s.source, fetchedAt: new Date().toISOString(),
     solPricePyth: pythSol ? pythSol.price : null,
   };
   solanaCache = { at: Date.now(), payload };
@@ -504,6 +509,15 @@ function buildSpecials(trending, gainersById, prev, streaks, { shallowHistory = 
       sentence,
       freshness,
       change24hPct: change != null ? change : null,
+      // The trending payload already carries the coin's price, market
+      // cap and 24h volume in item.data — only the 24h % used to be
+      // read (audit §2 #11). They ride along so the board can show
+      // the numbers behind the narrative. CoinGecko prints cap and
+      // volume pre-formatted ("$1,234,567"); they pass through as
+      // served, never recomputed.
+      price: item.data && typeof item.data.price === 'number' ? item.data.price : null,
+      marketCap: item.data && item.data.market_cap != null ? String(item.data.market_cap) : null,
+      totalVolume: item.data && item.data.total_volume != null ? String(item.data.total_volume) : null,
     };
   });
 
@@ -716,9 +730,16 @@ const server = http.createServer(async (req, res) => {
       || null;
     res.writeHead(200, { 'content-type': 'application/json' });
     if (!token) return res.end(JSON.stringify({ candles: null, reason: 'token not in the tracked set' }));
-    const candles = await feeds.geckoTerminalCandles(token.mint);
+    const [candles, pool] = await Promise.all([
+      feeds.geckoTerminalCandles(token.mint),
+      feeds.geckoTerminalPoolStats(token.mint),
+    ]);
     return res.end(JSON.stringify({
       candles,
+      // Deepest-pool facts from the same GeckoTerminal answer the
+      // candles came from (reserve, 24h volume, buy/sell counts) —
+      // the token view's tape-lite line. Null when no pool resolves.
+      pool,
       source: 'GeckoTerminal hourly candles (CoinGecko onchain)',
       resolution: 'hourly',
       fetchedAt: new Date().toISOString(),
@@ -753,6 +774,20 @@ const server = http.createServer(async (req, res) => {
               lpLockedPct: null, mintAuthority: null, freezeAuthority: null,
             }),
             insiders,
+          };
+        }
+        // Holder facts ride the same single-token ask, parsed from
+        // the same full report the insider read already fetched
+        // (shared fetch in feeds.js — the report is not downloaded
+        // twice). Absent report → absent facts, never invented ones.
+        const holders = await feeds.rugcheckHolders(token.mint, { apiKey: RUGCHECK_API_KEY });
+        if (holders) {
+          entry = {
+            ...(entry || {
+              scoreNormalised: null, band: null, risks: [], topRisk: null,
+              lpLockedPct: null, mintAuthority: null, freezeAuthority: null,
+            }),
+            holders,
           };
         }
       }

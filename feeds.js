@@ -122,8 +122,15 @@ async function dexScreenerTokens(mints, { fetchImpl = globalThis.fetch, base = D
   return out;
 }
 
-/** Jupiter Price v3: Map mint → usdPrice (last swap). Prices only. */
-async function jupiterPrices(mints, { fetchImpl = globalThis.fetch, base = JUP_BASE } = {}) {
+/**
+ * Jupiter Price v3, detailed: Map mint → { price, change24h }.
+ * Price v3 carries a 24h change per token (priceChange24h) beside
+ * the last-swap price — the fallback used to drop it, so a row only
+ * Jupiter could price rendered with NO 24h change while the same
+ * token priced by DexScreener (or by TradINTime's Jupiter lane) kept
+ * one (audit §2 #14 — a parity bug in a failover path).
+ */
+async function jupiterPricesDetailed(mints, { fetchImpl = globalThis.fetch, base = JUP_BASE } = {}) {
   const out = new Map();
   for (let i = 0; i < mints.length; i += 50) {
     const batch = mints.slice(i, i + 50);
@@ -132,9 +139,22 @@ async function jupiterPrices(mints, { fetchImpl = globalThis.fetch, base = JUP_B
     for (const mint of batch) {
       const row = data[mint];
       const price = row ? num(row.usdPrice != null ? Number(row.usdPrice) : row.price) : null;
-      if (price != null) out.set(mint, price);
+      if (price != null) {
+        out.set(mint, {
+          price,
+          change24h: row ? num(row.priceChange24h != null ? Number(row.priceChange24h) : null) : null,
+        });
+      }
     }
   }
+  return out;
+}
+
+/** Jupiter Price v3: Map mint → usdPrice (last swap). Prices only. */
+async function jupiterPrices(mints, opts = {}) {
+  const detailed = await jupiterPricesDetailed(mints, opts);
+  const out = new Map();
+  for (const [mint, d] of detailed) out.set(mint, d.price);
   return out;
 }
 
@@ -171,8 +191,8 @@ async function llamaBtcBenchmark(opts = {}) {
   } catch { return null; }
 }
 
-function fallbackRow(t, dex, priceOverride) {
-  const price = dex && dex.priceUsd != null ? dex.priceUsd : priceOverride;
+function fallbackRow(t, dex, jupEntry) {
+  const price = dex && dex.priceUsd != null ? dex.priceUsd : (jupEntry ? jupEntry.price : null);
   if (price == null) return null;
   return {
     id: t.id,
@@ -182,7 +202,9 @@ function fallbackRow(t, dex, priceOverride) {
     market_cap: dex ? dex.marketCap : null,
     market_cap_rank: null, // assigned after sorting, within the fallback set only
     total_volume: dex ? dex.volume24h : null,
-    price_change_percentage_24h: dex ? dex.change24h : null,
+    // A Jupiter-priced row keeps Jupiter's own 24h change (Price v3
+    // carries one) instead of rendering blank (audit §2 #14).
+    price_change_percentage_24h: dex ? dex.change24h : (jupEntry ? jupEntry.change24h : null),
     image: '',
     liquidity_usd: dex ? dex.liquidityUsd : null,
     sparkline_in_7d: null, // filled from DeFiLlama daily closes when available
@@ -214,7 +236,7 @@ async function buildFallbackMarkets({ ids = null, fetchImpl = globalThis.fetch }
     const missing = mints.filter((m) => !dex.has(m) || dex.get(m).priceUsd == null);
     let jup = new Map();
     if (missing.length) {
-      try { jup = await jupiterPrices(missing, { fetchImpl }); } catch { /* rows without prices are dropped below */ }
+      try { jup = await jupiterPricesDetailed(missing, { fetchImpl }); } catch { /* rows without prices are dropped below */ }
     }
     // 7-day ranges, best resolution first: GeckoTerminal HOURLY candles
     // (CoinGecko's own onchain arm) where it can resolve the token to a
@@ -332,7 +354,14 @@ async function fetchSolanaStatus(endpoints, { fetchImpl = globalThis.fetch, time
       if (Array.isArray(perf) && perf[0] && perf[0].samplePeriodSecs > 0) {
         tps = perf[0].numTransactions / perf[0].samplePeriodSecs;
       }
-      return { slot, epoch: epochInfo && epochInfo.epoch, tps, source: ep.label };
+      // Epoch progress rides the same getEpochInfo answer (audit
+      // §2 #16: the response was reduced to the epoch number alone,
+      // so no surface could say how far through the epoch we are).
+      const slotIndex = epochInfo ? num(epochInfo.slotIndex) : null;
+      const slotsInEpoch = epochInfo ? num(epochInfo.slotsInEpoch) : null;
+      const epochProgressPct = slotIndex != null && slotsInEpoch != null && slotsInEpoch > 0
+        ? Math.round((slotIndex / slotsInEpoch) * 1000) / 10 : null;
+      return { slot, epoch: epochInfo && epochInfo.epoch, epochProgressPct, tps, source: ep.label };
     } catch (err) { lastErr = err; }
   }
   throw lastErr || new Error('no Solana RPC endpoints configured');
@@ -408,6 +437,52 @@ async function geckoTerminalCandles(mint, { fetchImpl = globalThis.fetch, base =
   } catch { candles = null; }
   gtCandleCache.set(mint, { at: Date.now(), candles });
   return candles;
+}
+
+const GT_POOL_STATS_CACHE_MS = 30 * 60_000;
+const gtPoolStatsCache = new Map(); // mint → { at, stats|null }
+
+/**
+ * Deepest-pool facts for one mint from the same GeckoTerminal pools
+ * list gtTopPool reads (audit §2 #13: the pool answer was used only
+ * to pick the deepest pool — its reserve, 24h volume, buy/sell
+ * counts and age were never surfaced). Returns
+ * { reserveUsd, volume24hUsd, buys24h, sells24h, poolCreatedAt,
+ *   poolName } with any missing field null, or null whole when no
+ * base pool resolves or the call fails — absence, never invention.
+ */
+async function geckoTerminalPoolStats(mint, { fetchImpl = globalThis.fetch, base = GT_BASE } = {}) {
+  const hit = gtPoolStatsCache.get(mint);
+  if (hit && Date.now() - hit.at < (hit.stats ? GT_POOL_STATS_CACHE_MS : GT_NEGATIVE_CACHE_MS)) return hit.stats;
+  let stats = null;
+  try {
+    const j = await fetchJson(fetchImpl, `${base}/networks/solana/tokens/${mint}/pools`, { headers: GT_HEADERS });
+    const rows = Array.isArray(j && j.data) ? j.data : [];
+    let best = -1;
+    let bestAttrs = null;
+    for (const p of rows) {
+      const rel = p && p.relationships && p.relationships.base_token && p.relationships.base_token.data;
+      if (!rel || rel.id !== `solana_${mint}`) continue; // same base-token rule as gtTopPool
+      const a = p && p.attributes;
+      const reserve = num(a && a.reserve_in_usd != null ? Number(a.reserve_in_usd) : null) || 0;
+      if (a && a.address && reserve > best) { best = reserve; bestAttrs = a; }
+    }
+    if (bestAttrs) {
+      const tx = (bestAttrs.transactions && bestAttrs.transactions.h24) || {};
+      const vol = (bestAttrs.volume_usd && bestAttrs.volume_usd.h24 != null)
+        ? num(Number(bestAttrs.volume_usd.h24)) : null;
+      stats = {
+        reserveUsd: num(bestAttrs.reserve_in_usd != null ? Number(bestAttrs.reserve_in_usd) : null),
+        volume24hUsd: vol,
+        buys24h: num(tx.buys != null ? Number(tx.buys) : null),
+        sells24h: num(tx.sells != null ? Number(tx.sells) : null),
+        poolCreatedAt: bestAttrs.pool_created_at != null ? String(bestAttrs.pool_created_at) : null,
+        poolName: bestAttrs.name != null ? String(bestAttrs.name) : null,
+      };
+    }
+  } catch { stats = null; }
+  gtPoolStatsCache.set(mint, { at: Date.now(), stats });
+  return stats;
 }
 
 // ---------- RugCheck: token risk summaries + on-chain authorities ----------
@@ -529,6 +604,31 @@ async function rugcheckRisk(mint, { fetchImpl = globalThis.fetch, apiKey = '', e
 // airdrop distribution, and the warning says so when one is huge.
 const RUG_INSIDER_CACHE_MS = 6 * 3600_000;
 const rugInsiderCache = new Map(); // mint → { at, insiders|null }
+const rugReportCache = new Map(); // mint → { at, report|null }
+
+/**
+ * The full RugCheck report for one mint, shared by every reader of
+ * it (insider networks today, holder facts below): the report is
+ * heavy (~2.5 MB for a big token), so it is fetched once per mint
+ * per six hours no matter how many surfaces read it. Null on
+ * failure — with the last good report served instead when one
+ * exists. Absence, never invention.
+ */
+async function fetchRugReport(mint, { fetchImpl = globalThis.fetch, base = RUGCHECK_BASE, apiKey = '' } = {}) {
+  const hit = rugReportCache.get(mint);
+  if (hit && Date.now() - hit.at < (hit.report ? RUG_INSIDER_CACHE_MS : GT_NEGATIVE_CACHE_MS)) return hit.report;
+  const headers = apiKey ? { 'X-API-KEY': apiKey } : {};
+  try {
+    const report = await fetchJson(fetchImpl, `${base}/v1/tokens/${mint}/report`, { headers });
+    if (!report || typeof report !== 'object') throw new Error('Unexpected RugCheck payload');
+    rugReportCache.set(mint, { at: Date.now(), report });
+    return report;
+  } catch {
+    if (hit && hit.report) return hit.report; // last good read beats silence
+    rugReportCache.set(mint, { at: Date.now(), report: null });
+    return null;
+  }
+}
 
 const numLike = (v) => (v != null && isFinite(Number(v)) ? Number(v) : null);
 
@@ -601,28 +701,25 @@ async function rugcheckInsiders(mint, { fetchImpl = globalThis.fetch, base = RUG
   const hit = rugInsiderCache.get(mint);
   if (hit && Date.now() - hit.at < (hit.insiders ? RUG_INSIDER_CACHE_MS : GT_NEGATIVE_CACHE_MS)) return hit.insiders;
   const headers = apiKey ? { 'X-API-KEY': apiKey } : {};
-  let facts = null;
-  try {
-    const report = await fetchJson(fetchImpl, `${base}/v1/tokens/${mint}/report`, { headers });
-    if (!report || typeof report !== 'object') throw new Error('Unexpected RugCheck payload');
-    facts = insiderFacts(report);
-    if (facts) {
-      try {
-        const graph = await fetchJson(fetchImpl, `${base}/v1/tokens/${mint}/insiders/graph`, { headers });
-        if (Array.isArray(graph) && graph.length && !facts.types.trade && !facts.types.transfer) {
-          const graphTypes = {};
-          for (const g of graph) {
-            const type = g && g.network_type != null ? String(g.network_type).toLowerCase() : 'unknown';
-            graphTypes[type] = (graphTypes[type] || 0) + 1;
-          }
-          facts = { ...facts, types: graphTypes };
-        }
-      } catch { /* enrichment only — the report's facts stand */ }
-    }
-  } catch {
+  const report = await fetchRugReport(mint, { fetchImpl, base, apiKey });
+  if (!report) {
     if (hit && hit.insiders) return hit.insiders; // last good read beats silence
     rugInsiderCache.set(mint, { at: Date.now(), insiders: null });
     return null;
+  }
+  let facts = insiderFacts(report);
+  if (facts) {
+    try {
+      const graph = await fetchJson(fetchImpl, `${base}/v1/tokens/${mint}/insiders/graph`, { headers });
+      if (Array.isArray(graph) && graph.length && !facts.types.trade && !facts.types.transfer) {
+        const graphTypes = {};
+        for (const g of graph) {
+          const type = g && g.network_type != null ? String(g.network_type).toLowerCase() : 'unknown';
+          graphTypes[type] = (graphTypes[type] || 0) + 1;
+        }
+        facts = { ...facts, types: graphTypes };
+      }
+    } catch { /* enrichment only — the report's facts stand */ }
   }
   const insiders = facts ? {
     ...facts,
@@ -632,6 +729,42 @@ async function rugcheckInsiders(mint, { fetchImpl = globalThis.fetch, base = RUG
   } : null;
   rugInsiderCache.set(mint, { at: Date.now(), insiders });
   return insiders;
+}
+
+/**
+ * Holder facts from the same full report (audit §2 #1-family: the
+ * report was already fetched for the insider read; its holder table
+ * was discarded). topHolders arrive largest-first with a pct each;
+ * totalHolders is RugCheck's own count. top10Pct is only claimed
+ * when all ten percentages are present — a partial sum would
+ * understate concentration, so a gap reads as null, never as a
+ * smaller number. creatorTokens is null on most established tokens
+ * (RugCheck only tracks it for launchpad creators) — its count is
+ * reported only when the array is actually there.
+ */
+function holderFacts(report) {
+  if (!report || typeof report !== 'object') return null;
+  const holders = (Array.isArray(report.topHolders) ? report.topHolders : [])
+    .filter((h) => h && typeof h === 'object');
+  const totalHolders = numLike(report.totalHolders);
+  if (!holders.length && totalHolders == null) return null;
+  const pctOf = (h) => numLike(h && h.pct);
+  const top10 = holders.slice(0, 10);
+  return {
+    totalHolders,
+    top1Pct: holders.length ? pctOf(holders[0]) : null,
+    top10Pct: top10.length && top10.every((h) => pctOf(h) != null)
+      ? top10.reduce((a, h) => a + pctOf(h), 0) : null,
+    insiderHolders: holders.filter((h) => h.insider === true).length,
+    creator: report.creator != null ? String(report.creator) : null,
+    creatorTokenCount: Array.isArray(report.creatorTokens) ? report.creatorTokens.length : null,
+  };
+}
+
+/** Holder facts for one mint, or null — rides the shared report fetch. */
+async function rugcheckHolders(mint, opts = {}) {
+  const report = await fetchRugReport(mint, opts);
+  return report ? holderFacts(report) : null;
 }
 
 // ---------- Pyth: real-time oracle prices + the BTC benchmark ----------
@@ -728,8 +861,10 @@ async function fearGreed({ fetchImpl = globalThis.fetch, url = FNG_URL } = {}) {
 function __resetFeedCaches() {
   gtPoolCache.clear();
   gtCandleCache.clear();
+  gtPoolStatsCache.clear();
   rugCache.clear();
   rugInsiderCache.clear();
+  rugReportCache.clear();
   fngCache = { at: 0, value: null };
   pythFailAt = 0;
 }
@@ -737,11 +872,11 @@ function __resetFeedCaches() {
 module.exports = {
   __resetFeedCaches,
   TOKEN_MAP, BY_ID, BY_MINT, LLAMA_ONLY_IDS,
-  dexScreenerTokens, jupiterPrices, llamaChartPrices, llamaCoin, llamaBtcBenchmark,
+  dexScreenerTokens, jupiterPrices, jupiterPricesDetailed, llamaChartPrices, llamaCoin, llamaBtcBenchmark,
   buildFallbackMarkets, attachLiquidity, searchFallback, fetchSolanaStatus,
-  GT_BASE, gtTopPool, geckoTerminalCandles,
+  GT_BASE, gtTopPool, geckoTerminalCandles, geckoTerminalPoolStats,
   RUGCHECK_BASE, rugBand, rugcheckSummary, mintAuthorities, rugcheckRisk, solanaRpcCall,
-  insiderFacts, insiderWarningParts, rugcheckInsiders,
+  insiderFacts, insiderWarningParts, rugcheckInsiders, holderFacts, rugcheckHolders, fetchRugReport,
   PYTH_FEEDS, pythLatest, pythBtcBenchmark,
   fearGreed,
 };

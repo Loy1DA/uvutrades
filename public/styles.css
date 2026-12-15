@@ -321,3 +321,6 @@ footer { border-top: 1px solid var(--line); padding: 1rem 1.5rem 2rem; color: va
      anchor offset grows with it. */
   .feature, .desk, .solana-section { scroll-margin-top: 11rem; }
 }
+
+/* Search-result token thumbnails (CoinGecko /search thumb, audit §2 #12) */
+.search-thumb { vertical-align: -3px; border-radius: 50%; }

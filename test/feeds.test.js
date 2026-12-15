@@ -574,5 +574,99 @@ const chartPrices = (start, step) => Array.from({ length: 7 }, (_, i) => ({ time
     check('fear&greed: value, label and date map through', mood.value === 74 && mood.label === 'Greed' && mood.date === '2025-12-13');
   }
 
+  // ---------- gap audit Tier 0: data already fetched, now surfaced ----------
+  console.log('Gap audit Tier 0 — surfaced data');
+  {
+    feeds.__resetFeedCaches();
+    // Jupiter Price v3 carries a 24h change the fallback used to drop.
+    const jupDetailedRoute = ['api.jup.ag', okJson({ [WIF]: { usdPrice: 0.55, priceChange24h: -7.5 } })];
+    const det = await feeds.jupiterPricesDetailed([WIF], { fetchImpl: router([jupDetailedRoute]) });
+    check('jupiter detailed: price and 24h change both map through', det.get(WIF).price === 0.55 && det.get(WIF).change24h === -7.5);
+    const plain = await feeds.jupiterPrices([WIF], { fetchImpl: router([jupDetailedRoute]) });
+    check('jupiter: the plain price map keeps its numeric shape', plain.get(WIF) === 0.55);
+
+    // The fallback row a Jupiter-only price serves keeps the change.
+    const fbFetch = router([
+      dexRoute, jupDetailedRoute,
+      llamaChart(WIF, chartPrices(0.5, 0.01)),
+      ['coins.llama.fi/chart/', () => { throw new Error('no chart'); }],
+    ]);
+    const fbRows = await feeds.buildFallbackMarkets({ ids: ['dogwifcoin'], fetchImpl: fbFetch });
+    const wifRow = fbRows.find((r) => r.id === 'dogwifcoin');
+    check('fallback parity: a Jupiter-priced row keeps its 24h change (audit §2 #14)',
+      wifRow && wifRow.current_price === 0.55 && wifRow.price_change_percentage_24h === -7.5);
+
+    // Epoch progress from the same getEpochInfo answer.
+    const rpcBody = (opts) => JSON.parse(opts.body);
+    const solFetch = async (url, opts) => {
+      const { method } = rpcBody(opts);
+      const result = method === 'getSlot' ? 777_000
+        : method === 'getEpochInfo' ? { epoch: 900, slotIndex: 108_000, slotsInEpoch: 432_000, absoluteSlot: 777_000 }
+        : method === 'getRecentPerformanceSamples' ? [{ numTransactions: 3000, samplePeriodSecs: 1 }]
+        : null;
+      return okJson({ jsonrpc: '2.0', id: 1, result });
+    };
+    const st = await feeds.fetchSolanaStatus([{ url: 'https://rpc.example', label: 'Solana RPC (test)' }], { fetchImpl: solFetch });
+    check('solana status: epoch progress computes from slotIndex / slotsInEpoch (audit §2 #16)',
+      st.epoch === 900 && st.epochProgressPct === 25 && st.tps === 3000);
+
+    // GeckoTerminal deepest-pool facts (reserve, volume, buy/sell counts).
+    feeds.__resetFeedCaches();
+    const gtPools = { data: [
+      { attributes: { address: 'PoolQuote', name: 'USDC / JUP', reserve_in_usd: '999999', volume_usd: { h24: '1' }, transactions: { h24: { buys: 1, sells: 1 } }, pool_created_at: '2024-01-01T00:00:00Z' },
+        relationships: { base_token: { data: { id: `solana_${USDC}` } } } },
+      { attributes: { address: 'PoolDeep', name: 'JUP / SOL', reserve_in_usd: '5000000', volume_usd: { h24: '2500000' }, transactions: { h24: { buys: 1840, sells: 1102 } }, pool_created_at: '2024-02-03T04:05:06Z' },
+        relationships: { base_token: { data: { id: `solana_${JUP}` } } } },
+      { attributes: { address: 'PoolShallow', name: 'JUP / USDC', reserve_in_usd: '1200', volume_usd: { h24: '10' }, transactions: { h24: { buys: 2, sells: 3 } }, pool_created_at: '2025-01-01T00:00:00Z' },
+        relationships: { base_token: { data: { id: `solana_${JUP}` } } } },
+    ] };
+    const stats = await feeds.geckoTerminalPoolStats(JUP, { fetchImpl: router([['api.geckoterminal.com', okJson(gtPools)]]) });
+    check('gt pool stats: the deepest BASE pool wins (a deeper quote-side pool is not the token\'s pool)',
+      stats && stats.reserveUsd === 5_000_000 && stats.poolName === 'JUP / SOL');
+    check('gt pool stats: 24h volume and buy/sell counts map through (audit §2 #13)',
+      stats.volume24hUsd === 2_500_000 && stats.buys24h === 1840 && stats.sells24h === 1102 && stats.poolCreatedAt === '2024-02-03T04:05:06Z');
+    const noStats = await feeds.geckoTerminalPoolStats(BONK, { fetchImpl: router([['api.geckoterminal.com', () => { throw new Error('down'); }]]) });
+    check('gt pool stats: an unreachable GeckoTerminal yields null, never invented figures', noStats === null);
+
+    // Holder facts from the full RugCheck report.
+    const holdersFixture = {
+      totalHolders: 2_131_269, creator: 'CreatorWallet111', creatorTokens: null,
+      topHolders: [
+        { pct: 10.62, insider: false }, { pct: 5.5, insider: true }, { pct: 4, insider: false },
+        { pct: 3, insider: false }, { pct: 2.5, insider: false }, { pct: 2, insider: false },
+        { pct: 1.5, insider: false }, { pct: 1.2, insider: false }, { pct: 1, insider: false },
+        { pct: 0.9, insider: false }, { pct: 0.5, insider: false },
+      ],
+    };
+    const hf = feeds.holderFacts(holdersFixture);
+    check('holder facts: total holders, top-1 and top-10 concentration map through',
+      hf.totalHolders === 2_131_269 && hf.top1Pct === 10.62 && Math.abs(hf.top10Pct - 32.22) < 1e-9);
+    check('holder facts: insider-flagged holders counted; a null creatorTokens reads as unknown, not zero',
+      hf.insiderHolders === 1 && hf.creator === 'CreatorWallet111' && hf.creatorTokenCount === null);
+    const partial = feeds.holderFacts({ totalHolders: 10, topHolders: [{ pct: 50 }, {}] });
+    check('holder facts: a missing holder percentage makes top10Pct null, never an understated sum',
+      partial.top10Pct === null && partial.top1Pct === 50);
+    check('holder facts: a report with no holder data at all yields null',
+      feeds.holderFacts({ risks: [] }) === null && feeds.holderFacts(null) === null);
+
+    // The insider read and the holder read share ONE report fetch.
+    feeds.__resetFeedCaches();
+    let reportFetches = 0;
+    const sharedFetch = router([
+      ['/insiders/graph', okJson([])],
+      ['/report', () => { reportFetches += 1; return okJson({
+        token: { supply: 10_000 },
+        insiderNetworks: [{ size: 48, type: 'transfer', currentHolding: 100 }],
+        ...holdersFixture,
+      }); }],
+    ]);
+    const ins = await feeds.rugcheckInsiders(BONK, { fetchImpl: sharedFetch });
+    const hol = await feeds.rugcheckHolders(BONK, { fetchImpl: sharedFetch });
+    check('rugcheck: insider facts still parse through the shared report fetch',
+      ins && ins.networks === 1 && ins.wallets === 48 && ins.stillHeldPct === 1);
+    check('rugcheck: holder facts ride the same fetch — the heavy report is downloaded once',
+      hol && hol.totalHolders === 2_131_269 && reportFetches === 1);
+  }
+
   console.log(`\nAll ${passed} checks passed.`);
 })().catch((err) => { console.error(err.stack || err.message || err); process.exit(1); });

@@ -3082,6 +3082,51 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     check('audit45 S5: the sample report is unchanged by live prices (score still 52)',
       runS45('habitReport().score.value') === 52);
   }
+  {
+    // Gap audit Tier 0 (2026-12-15): data the desk already fetched,
+    // finally on screen — the LP-lock % in the risk badge's tooltip,
+    // epoch progress on the Solana strip, the numbers behind the
+    // What's Cooking narratives, and CoinGecko search thumbnails.
+    const tG = buildContext();
+    const gG = tG.getEl, runG = tG.run;
+    tG.setFetch(async (url) => {
+      const u = String(url);
+      if (u.includes('/api/risk')) return { ok: true, json: async () => ({ risks: { solana: { scoreNormalised: 20, band: 'Good', risks: [], topRisk: null, lpLockedPct: 62, mintAuthority: false, freezeAuthority: false } }, source: 'RugCheck' }) };
+      if (u.includes('/api/solana')) return { ok: true, json: async () => ({ slot: 777_000, epoch: 900, epochProgressPct: 25, tps: 2500, source: 'Solana RPC (public mainnet)' }) };
+      if (u.includes('/api/cooking')) return { ok: true, json: async () => ({ stubbed: false, quiet: false, source: 'CoinGecko trending (test)', fetchedAt: new Date().toISOString(), specials: [{ kind: 'coin', coinId: 'solana', name: 'The Solana Plate', sentence: 'Solana is on the most-searched list.', freshness: 'On the grill', change24hPct: 2.1, price: 150.25, marketCap: '$90,123,456', totalVolume: '$1,234,567' }] }) };
+      if (u.includes('/api/search')) return { ok: true, json: async () => ({ results: [{ id: 'pepe-token', name: 'Pepe Token', symbol: 'PEPE', market_cap_rank: 321, thumb: 'https://assets.example/pepe.png' }] }) };
+      if (u.includes('/api/markets')) return { ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [coin('solana', 'Solana', 'sol', 150.25, 2.1)] }) };
+      return { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) };
+    });
+    await tick(10); // let the boot load settle
+    await runG('loadMarkets()');
+    await tick();
+    check('tier0: the risk badge tooltip carries the LP-lock % the risk answer already held (audit §2 #1)',
+      gG('screener-body').innerHTML.includes('LP 62% locked'));
+    await runG('loadSolana()');
+    await tick();
+    check('tier0: the Solana strip shows how far through the epoch we are (audit §2 #16)',
+      gG('solana-strip').textContent.includes('Epoch 900') && gG('solana-strip').textContent.includes('25% through'));
+    await runG('loadCooking()');
+    await tick();
+    check("tier0: a What's Cooking special shows the price, market cap and volume behind the narrative (audit §2 #11)",
+      gG('cooking-list').innerHTML.includes('price $150.25') &&
+      gG('cooking-list').innerHTML.includes('mcap $90,123,456') &&
+      gG('cooking-list').innerHTML.includes('vol $1,234,567'));
+    await runG("runGlobalSearch('pepe')");
+    await tick();
+    check('tier0: a search result wears the token thumbnail CoinGecko search already returned (audit §2 #12)',
+      gG('search-results').innerHTML.includes('https://assets.example/pepe.png'));
+    // Server side of the same surfacing: buildSpecials passes the
+    // trending item.data figures through untouched.
+    const srvMod = require(path.join(__dirname, '..', 'server.js'));
+    const srvBoard = srvMod.buildSpecials(
+      { categories: [], coins: [{ item: { id: 'bitcoin', name: 'Bitcoin', symbol: 'BTC', data: { price: 97_123.45, market_cap: '$1,900,000,000', total_volume: '$40,000,000', price_change_percentage_24h: { usd: 3 } } } }] },
+      new Map(), null, { coins: {}, categories: {} });
+    check('tier0: buildSpecials passes trending price / market cap / volume through to the board',
+      srvBoard.length === 1 && srvBoard[0].price === 97_123.45 &&
+      srvBoard[0].marketCap === '$1,900,000,000' && srvBoard[0].totalVolume === '$40,000,000');
+  }
 
   console.log(`\nAll ${passed} checks passed.`);
 })().catch((err) => { console.error(err.message || err); process.exit(1); });

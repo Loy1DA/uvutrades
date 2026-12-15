@@ -825,6 +825,10 @@ function riskBadge(c) {
   if (!r || !r.band) return '';
   const cls = r.band === 'Good' ? 'risk-good' : r.band === 'Caution' ? 'risk-caution' : 'risk-danger';
   const title = (r.topRisk ? `${r.band} — top risk: ${r.topRisk} (RugCheck)` : `${r.band} (RugCheck)`)
+    // The LP-lock percentage is in every risk answer already (audit
+    // §2 #1: parsed on every call, rendered nowhere). It rides the
+    // badge tooltip here and the token view's diligence panel.
+    + (r.lpLockedPct != null ? ` · LP ${Math.round(r.lpLockedPct)}% locked` : '')
     + (r.insiders && r.insiders.badgeSuffix ? ` · ${r.insiders.badgeSuffix}` : '');
   return `<span class="risk-badge ${cls}" title="${esc(title)}">${r.band}</span>`;
 }
@@ -972,6 +976,14 @@ function renderCooking(payload) {
     if (s.change24hPct != null && Number.isFinite(Number(s.change24hPct))) {
       evidence.push(`24h ${fmtPct(Number(s.change24hPct))}`);
     }
+    // The numbers behind the narrative (audit §2 #11): the trending
+    // payload carried the coin's price, market cap and 24h volume
+    // all along — only the 24h % used to be read.
+    if (s.kind === 'coin' && s.price != null && Number.isFinite(Number(s.price))) {
+      evidence.push(`price ${fmtPrice(Number(s.price))}`);
+    }
+    if (s.kind === 'coin' && s.marketCap) evidence.push(`mcap ${esc(s.marketCap)}`);
+    if (s.kind === 'coin' && s.totalVolume) evidence.push(`vol ${esc(s.totalVolume)}`);
     return `
     <div class="special">
       <p class="special-no">Special Nº ${i + 1}</p>
@@ -3016,7 +3028,7 @@ async function runGlobalSearch(q) {
     const results = (d.results || []).filter((r) => !markets.find((mk) => mk.id === r.id));
     if (!results.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
     box.innerHTML = '<p class="muted small">Beyond the top 100 — live from CoinGecko search:</p>' + results.map((r) =>
-      `<div class="search-row"><span><strong>${esc(r.name)}</strong> <span class="muted">${esc((r.symbol || '').toUpperCase())}</span>${r.market_cap_rank ? ` <span class="muted small">· rank #${r.market_cap_rank}</span>` : ''}</span>${isStablecoin({ id: r.id, symbol: r.symbol })
+      `<div class="search-row"><span>${r.thumb ? `<img class="search-thumb" src="${esc(r.thumb)}" alt="" width="18" height="18" loading="lazy"> ` : ''}<strong>${esc(r.name)}</strong> <span class="muted">${esc((r.symbol || '').toUpperCase())}</span>${r.market_cap_rank ? ` <span class="muted small">· rank #${r.market_cap_rank}</span>` : ''}</span>${isStablecoin({ id: r.id, symbol: r.symbol })
         ? '<span class="muted small">Stablecoin — pegged to $1, nothing to trade</span>'
         : `<button type="button" class="btn btn-small" data-search-buy="${esc(r.id)}">Paper buy</button>`}</div>`).join('');
     box.classList.remove('hidden');
@@ -3991,6 +4003,7 @@ function applySolanaStatus(d) {
   const el = document.getElementById('solana-strip');
   if (!el) return;
   el.textContent = `Solana mainnet · Slot ${Number(d.slot).toLocaleString('en-US')} · Epoch ${d.epoch}` +
+    (d.epochProgressPct != null ? ` (${d.epochProgressPct}% through)` : '') +
     (d.tps != null ? ` · ~${Math.round(d.tps).toLocaleString('en-US')} TPS` : '') +
     (d.solPricePyth != null ? ` · SOL ${fmtPrice(d.solPricePyth)} (Pyth)` : '') +
     (d.source && /Helius/.test(d.source) ? ' — live from the Solana RPC (via Helius)' : ' — live from the Solana RPC');
