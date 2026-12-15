@@ -208,9 +208,9 @@ ranges at daily resolution, labelled as such), **Helius** (Mirror
 history fallback + backup Solana RPC), **RugCheck** (a risk badge on
 each tracked Solana token's screener row and a warning in the trade
 box for danger-band, live-freeze or live-mint tokens, plus the
-full report's insider-network facts — linked wallets and the share
-of supply they still hold — when the trade box opens; it warns,
-never blocks),
+full report's insider-network facts — the networks detected on a
+token and their linked wallets — when the trade box opens; it
+warns, never blocks),
 **GeckoTerminal** (the hourly candles behind the stop-breach flag),
 and **Alternative.me** (the Fear & Greed index behind Market Mood).
 A Pyth benchmark path is wired in but **dormant**: keyless Hermes
@@ -347,16 +347,16 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 ## Testing
 
-**885 checks, all passing**, in six zero-dependency suites:
+**916 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
-| Desk end-to-end | 496 | `npm test` |
+| Desk end-to-end | 523 | `npm test` |
 | Mirror (API + service) | 87 | `npm run test:mirror` |
 | Mirror engine | 146 | `node test/mirror-engine.test.js` |
 | Mirror proof receipts | 30 | `npm run test:proof` |
 | Calibration | 28 | `npm run test:calibration` |
-| Data feeds / failover | 98 | `npm run test:feeds` |
+| Data feeds / failover | 102 | `npm run test:feeds` |
 
 The calibration suite runs scripted trader archetypes through the
 grading engine to prove the scores separate them: a disciplined
