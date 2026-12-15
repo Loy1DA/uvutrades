@@ -378,6 +378,22 @@ async function fetchLaunches() {
     return { ...launchesCache.payload, cached: true };
   }
   const launches = await feeds.dexBoostedLaunches(fetch);
+  // A failed feed (null) is never cached and never called quiet
+  // (Audit50 S4): the last good board serves stale if one exists —
+  // the failure must not overwrite it — and with no good board the
+  // payload says the board could not be read, so the next refresh
+  // retries instead of sitting on a cached failure.
+  if (launches === null) {
+    if (launchesCache.payload) return { ...launchesCache.payload, stale: true };
+    return {
+      stubbed: false,
+      quiet: false,
+      failed: true,
+      source: 'DexScreener unreachable — the launch board could not be read',
+      fetchedAt: new Date().toISOString(),
+      launches: [],
+    };
+  }
   const payload = {
     stubbed: false,
     quiet: launches.length === 0,
@@ -388,6 +404,12 @@ async function fetchLaunches() {
   launchesCache = { at: Date.now(), payload };
   return payload;
 }
+
+/** Test-only: clear the launch-board cache (the suites share one process). */
+function __resetLaunchesCache() { launchesCache = { at: 0, payload: null }; }
+
+/** Test hook: age the cached board without dropping it (staleness). */
+function __ageLaunchesCache(ms) { if (launchesCache.payload) launchesCache.at -= ms; }
 const COOKING_CACHE_MS = 5 * 60_000; // trending moves slowly; be gentle on rate limits
 const COIN_SATURATE_PCT = 50;
 const CATEGORY_SATURATE_PCT = 15;
@@ -902,7 +924,8 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify(payload));
     } catch (err) {
       // Same degradation law as the kitchen: last good reading if we
-      // have one, otherwise a clean quiet state — never a crash.
+      // have one, otherwise an honest failure state (never "quiet" —
+      // a dead feed is not a quiet market, Audit50 S4) — never a crash.
       console.warn(`[launches] DexScreener fetch failed (${err.message})`);
       res.writeHead(200, { 'content-type': 'application/json' });
       if (launchesCache.payload) {
@@ -910,8 +933,9 @@ const server = http.createServer(async (req, res) => {
       }
       return res.end(JSON.stringify({
         stubbed: false,
-        quiet: true,
-        source: 'DexScreener unreachable — the launch board is quiet right now',
+        quiet: false,
+        failed: true,
+        source: 'DexScreener unreachable — the launch board could not be read',
         fetchedAt: new Date().toISOString(),
         launches: [],
       }));
@@ -938,4 +962,4 @@ process.on('SIGTERM', () => server.close(() => process.exit(0)));
 
 // Test surface: the suites require() this file to drive the real
 // handler and the pure helpers without binding the production port.
-module.exports = { server, fetchMarketsPrimary, freshnessLabel, buildSpecials, trackedRiskIds };
+module.exports = { server, fetchMarketsPrimary, freshnessLabel, buildSpecials, trackedRiskIds, fetchLaunches, __resetLaunchesCache, __ageLaunchesCache };

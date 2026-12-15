@@ -159,6 +159,17 @@ function load() {
     if (typeof e.symbol !== 'string') e.symbol = e.symbol == null ? '' : String(e.symbol);
     if (e.flags != null && !Array.isArray(e.flags)) e.flags = [];
     if (Array.isArray(e.flags)) e.flags = e.flags.filter((f) => typeof f === 'string');
+    // Audit50 B2 migration: builds before the fix recorded the
+    // "Plan executed — …" line inside flags, where the Habit Score
+    // charged it as a habit flag. Move it to planNote on load so a
+    // saved history stops paying for the desk's own executions.
+    if (e.type === 'close' && Array.isArray(e.flags)) {
+      const notes = e.flags.filter((f) => f.startsWith('Plan executed'));
+      if (notes.length) {
+        e.flags = e.flags.filter((f) => !f.startsWith('Plan executed'));
+        if (e.planNote == null) e.planNote = notes.join(' ');
+      }
+    }
   }
   if (!isPlainObj(s.lastCloseByCoin)) s.lastCloseByCoin = {};
   if (!isPlainObj(s.lastFullCloseByCoin)) s.lastFullCloseByCoin = {};
@@ -887,8 +898,9 @@ function riskWarningFor(coin) {
     parts.push(`RugCheck rates this token Danger (risk score ${r.scoreNormalised}/100${r.topRisk ? ` — ${r.topRisk}` : ''})`);
   }
   // Insider networks (full-report facts, fetched when the trade box
-  // opened): linked wallets and the share of supply they still
-  // hold. Advisory like everything in this line — and the server
+  // opened): the networks and their linked wallets, detected on
+  // this token — no still-held share is claimed (Audit50 B1).
+  // Advisory like everything in this line — and the server
   // words them; the client only places them.
   if (r.insiders && Array.isArray(r.insiders.warningParts)) parts.push(...r.insiders.warningParts);
   if (!parts.length) return '';
@@ -959,11 +971,21 @@ function chartPointsFor(coin, candles, tf) {
 /** The trader's own opens/closes on this token, as chart markers. */
 function tradeMarkersFor(coin, points) {
   if (!coin || !points.length) return [];
+  // The scripted sample's trades are a story told at scripted prices;
+  // plotting them on the live chart pins "Buy $142.50" over a real
+  // $56 line (Audit50 S2). Sample trades never plot.
+  if (state.sample) return [];
   const first = points[0].time;
   const last = points[points.length - 1].time;
   const sym = String(coin.symbol || '').toLowerCase();
+  const name = String(coin.name || '').toLowerCase();
   return state.log
-    .filter((e) => String(e.symbol || '').toLowerCase() === sym)
+    // Entries stamped with a coinId match by token ID alone — two
+    // tokens sharing a symbol never share markers. Legacy entries
+    // carry no ID and fall back to symbol AND name (Audit50 S2).
+    .filter((e) => (e.coinId != null
+      ? e.coinId === coin.id
+      : String(e.symbol || '').toLowerCase() === sym && String(e.name || '').toLowerCase() === name))
     .map((e) => ({ e, time: Math.floor(e.ts / 1000) }))
     .filter((m) => m.time >= first && m.time <= last)
     .sort((a, b) => a.time - b.time)
@@ -1014,8 +1036,10 @@ function renderTokenChart() {
   if (markers.length) tokenSeries.setMarkers(markers);
   tokenChart.timeScale().fitContent();
   if (note) {
-    note.textContent = data.source + (markers.length
-      ? ` · ${markers.length} of your trades plotted` : ' · your trades on this token will plot here');
+    note.textContent = data.source + (state.sample
+      ? ' · the sample’s trades are not plotted on the live chart'
+      : markers.length
+        ? ` · ${markers.length} of your trades plotted` : ' · your trades on this token will plot here');
   }
 }
 
@@ -1063,8 +1087,9 @@ function renderTokenDiligence(coin) {
     lines.push(`<p class="muted small">Named risks: ${r.risks.slice(0, 6).map((x) => esc(x.name)).join(' · ')}</p>`);
   }
   // Insider networks: the server words these facts (linked wallets,
-  // still-held share, the airdrop caveat) — the panel only places
-  // them. They are trade/transfer networks, never "bundlers".
+  // detection only — no still-held share, Audit50 B1 — and the
+  // airdrop caveat) — the panel only places them. They are
+  // trade/transfer networks, never "bundlers".
   if (r.insiders && Array.isArray(r.insiders.warningParts) && r.insiders.warningParts.length) {
     lines.push(`<p>Insider networks: ${esc(r.insiders.warningParts.join('; '))}.</p>`);
   }
@@ -1898,6 +1923,7 @@ function renderLog() {
       <p><strong>Reason:</strong> ${esc(e.reason) || '—'}</p>
       <p><strong>Exit plan:</strong> ${esc(e.exitPlan) || '—'}</p>
       ${(e.flags || []).map((f) => `<p class="neg">${esc(f)}</p>`).join('')}
+      ${e.planNote ? `<p class="muted">${esc(e.planNote)}</p>` : ''}
     </div>`).join('');
 }
 
@@ -2152,7 +2178,7 @@ function creditsFor(entries) {
       // landed where the plan said exits land.
       if (e.planVerdict === 'on plan') {
         out.push({ type: 'Followed the plan', ts: e.ts, entry: e,
-          evidence: `${e.symbol.toUpperCase()} exit landed on plan (${fmtUsd(e.pnl)} on a ${exitPlanText(e.exitTarget, e.exitStop)} plan)`,
+          evidence: `${e.symbol.toUpperCase()} exit landed on plan (${fmtUsd(e.pnl)} on a ${exitPlanText(e.exitTarget, e.exitStop, e.exitTrail)} plan)`,
           data: planData });
       }
       // A loss the plan budgeted for: out at or inside the stop,
@@ -2364,23 +2390,48 @@ function exitPlanText(target, stop, trail) {
   return parts.join(', ');
 }
 
-// Exit-plan verdict, stamped on a close at submit time, from the two
-// stored numbers only. Returns null when neither number was entered —
+// Exit-plan verdict, stamped on a close at submit time, from the
+// stored numbers only. Returns null when no number was entered —
 // unmeasurable plans are never judged. Reported, never scored.
 // Boundaries are unchanged from the old reader: half a percent of
 // slack, exclusive — a -10% exit on a 10% stop is "on plan"; it is
 // "through stop" only past -10.5%. Same for the target.
-function planVerdictFor(target, stop, pnlFrac) {
+// A trailing stop is a plan number too (Audit50 S1): it is the plan's
+// loss limiter when no fixed stop was stated, so a loss is judged
+// against the trail's floor — the peak-relative exit level, passed
+// in as trailFloorFrac — instead of being called an "unstopped
+// loss", and a trail-only plan earns a verdict on a manual close
+// just as it does when the desk executes it. When the desk itself
+// executed the trail (opts.executedBy === 'trail'), the exit
+// happened where the plan said it would: on plan by construction.
+function planVerdictFor(target, stop, pnlFrac, trail, opts = {}) {
   const hasT = target != null && Number.isFinite(target);
   const hasS = stop != null && Number.isFinite(stop);
-  if (!hasT && !hasS) return null;
+  const hasTr = trail != null && Number.isFinite(trail) && trail > 0;
+  if (!hasT && !hasS && !hasTr) return null;
+  if (opts.executedBy === 'trail') return 'on plan';
   const TOL = 0.005;
   if (hasS && pnlFrac < stop - TOL) return 'through stop';
   if (hasT && pnlFrac > target + TOL) return 'past target';
-  // A losing exit with NO stop in the plan is not "on plan" — the plan
-  // never said how much loss was acceptable.
-  if (pnlFrac < 0 && !hasS) return 'unstopped loss';
+  // A losing exit with NO loss limiter in the plan is not "on plan" —
+  // the plan never said how much loss was acceptable.
+  if (pnlFrac < 0 && !hasS) {
+    if (!hasTr) return 'unstopped loss';
+    const floor = opts.trailFloorFrac != null && Number.isFinite(opts.trailFloorFrac)
+      ? opts.trailFloorFrac : -trail;
+    if (pnlFrac < floor - TOL) return 'through stop';
+    return 'on plan';
+  }
   return 'on plan';
+}
+
+/** The trail's exit level as a P&L fraction of entry, peak-based when the peak is known. */
+function trailFloorFracOf(p) {
+  const trail = p.exitTrail != null && Number.isFinite(p.exitTrail) ? p.exitTrail : null;
+  if (trail == null || !(p.entryPrice > 0)) return null;
+  const peak = p.peakPrice != null && Number.isFinite(p.peakPrice) && p.peakPrice > 0
+    ? p.peakPrice : p.entryPrice;
+  return (peak * (1 - trail)) / p.entryPrice - 1;
 }
 
 // ---------------- plan execution (gap audit Tier 0, block 4) ----------------
@@ -2390,7 +2441,11 @@ function planVerdictFor(target, stop, pnlFrac) {
 // price is sold in full at that price, and the sale lands in the
 // decision log as a plan execution — same accounting as a manual
 // full close (cash, realized P&L, FIFO hold time, close flags), with
-// the plan's own flag line and verdict. The desk only executes while
+// the plan's own verdict. The execution line itself rides the entry
+// as planNote, NOT as a flag: flags are habit evidence and every one
+// of them costs Habit Score points, so a "Plan executed" line inside
+// flags taxed the trader 2 points for the desk doing its job
+// (Audit50 B2). The desk only executes while
 // it is open and looking at live prices: placeholder data, stale
 // prices, a damaged save, and the scripted sample never execute —
 // the same guards that pause manual trading, for the same reasons.
@@ -2426,11 +2481,12 @@ function autoClosePosition(p, priceNow, kind, now) {
   state.lastCloseByCoin[p.coinId] = { ts: now, pnl, sizeUsd: sellQty * p.entryPrice };
   state.lastClose = { ts: now, pnl, sizeUsd: sellQty * p.entryPrice };
   state.lastFullCloseByCoin[p.coinId] = { ts: now, pnl }; // a plan exit is a full exit — it arms rapid re-entry like any other
-  let planVerdict = planVerdictFor(
+  const planVerdict = planVerdictFor(
     p.exitTarget != null && Number.isFinite(p.exitTarget) ? p.exitTarget : null,
     p.exitStop != null && Number.isFinite(p.exitStop) ? p.exitStop : null,
-    p.entryPrice ? pnl / (sellQty * p.entryPrice) : 0);
-  if (kind === 'trail' && planVerdict == null) planVerdict = 'on plan'; // a trail-only plan executed as written
+    p.entryPrice ? pnl / (sellQty * p.entryPrice) : 0,
+    p.exitTrail != null && Number.isFinite(p.exitTrail) ? p.exitTrail : null,
+    { executedBy: kind, trailFloorFrac: trailFloorFracOf(p) });
   if (!Array.isArray(p.lots) || !p.lots.length) p.lots = [{ ts: p.openedAt, qty: p.qty, price: p.entryPrice }];
   let toConsume = sellQty;
   let weightedHold = 0;
@@ -2453,7 +2509,8 @@ function autoClosePosition(p, priceNow, kind, now) {
     exitTarget: p.exitTarget != null && Number.isFinite(p.exitTarget) ? p.exitTarget : null,
     exitStop: p.exitStop != null && Number.isFinite(p.exitStop) ? p.exitStop : null,
     exitTrail: p.exitTrail != null && Number.isFinite(p.exitTrail) ? p.exitTrail : null,
-    pnl, holdMs, flags: [...closeFlags, planFlag], planVerdict, sellPct: 100,
+    pnl, holdMs, flags: closeFlags, planNote: planFlag, planVerdict, sellPct: 100,
+    coinId: p.coinId,
     openReasonCat: reasonCategory(p.reason), autoPlan: kind, slot: null, slotCached: false, wallet: walletKey,
   };
   state.log.push(entry);
@@ -2530,6 +2587,11 @@ function setPriceAlert(coin, target) {
     id: 'al_' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36),
     coinId: coin.id, symbol: coin.symbol, name: coin.name,
     target, dir: target >= coin.current_price ? 'above' : 'below',
+    // The price at set time is the crossing baseline (Audit50 S7):
+    // the alert fires only when a later fresh price crosses the
+    // level FROM the other side — an alert set exactly at the
+    // current price no longer fires on the next flat refresh.
+    lastPrice: coin.current_price,
   };
   state.priceAlerts = [...pendingAlerts(), alert];
   save('watch');
@@ -2545,15 +2607,29 @@ function runPriceAlerts() {
   if (state.sample || marketsStubbed) return [];
   const fired = [];
   const keep = [];
+  let baselinesMoved = false;
   for (const a of pendingAlerts()) {
     const { price, fresh } = priceOf(a.coinId);
-    if (fresh && price != null && ((a.dir === 'above' && price >= a.target) || (a.dir === 'below' && price <= a.target))) {
+    if (!fresh || price == null) { keep.push(a); continue; }
+    // A crossing needs two sides: the previous fresh price strictly
+    // on the far side of the level, this one at or past it. Alerts
+    // saved before baselines existed adopt the first fresh price
+    // they see as their baseline and cannot fire on that read
+    // (Audit50 S7).
+    const crossed = a.lastPrice != null && ((a.dir === 'above' && a.lastPrice < a.target && price >= a.target)
+      || (a.dir === 'below' && a.lastPrice > a.target && price <= a.target));
+    if (crossed) {
       fired.push({ alert: a, price });
-    } else keep.push(a);
+    } else {
+      if (a.lastPrice !== price) { a.lastPrice = price; baselinesMoved = true; }
+      keep.push(a);
+    }
   }
-  if (fired.length) {
+  if (fired.length || baselinesMoved) {
     state.priceAlerts = keep;
     save('watch');
+  }
+  if (fired.length) {
     alertNotices = fired.map(({ alert: a, price }) =>
       `${a.name} crossed ${a.dir} your ${fmtPrice(a.target)} alert — now ${fmtPrice(price)}.`);
     renderAlertBanner();
@@ -2576,8 +2652,10 @@ function renderTmAlerts(coin) {
 // ---------------- launch board (gap audit Tier 0, block 6) --------
 // Discovery only: the most-boosted Solana tokens on DexScreener,
 // with the best pair's live numbers. The board never invents a row —
-// an empty or failed feed renders the quiet line, and the card's own
-// copy states that a boost is paid promotion, not endorsement.
+// an empty feed renders the quiet line, a FAILED feed renders a
+// failure (never the quiet line — a dead feed is not a quiet
+// market, Audit50 S4), and the card's own copy states that a boost
+// is paid promotion, not endorsement.
 let launchesLoading = false;
 function renderLaunches(payload) {
   const list = document.getElementById('launch-list');
@@ -2585,9 +2663,15 @@ function renderLaunches(payload) {
   if (!list || !payload) return;
   const rows = Array.isArray(payload.launches) ? payload.launches : [];
   if (src) {
-    src.textContent = payload.quiet
-      ? 'The launch board is quiet right now.'
-      : `${payload.source || 'DexScreener'} · as of ${payload.fetchedAt ? new Date(payload.fetchedAt).toLocaleTimeString() : '—'}${payload.stale ? ' (last good reading — the feed just failed)' : ''}`;
+    src.textContent = payload.failed
+      ? (payload.source || 'The launch board could not be read.')
+      : payload.quiet
+        ? 'The launch board is quiet right now.'
+        : `${payload.source || 'DexScreener'} · as of ${payload.fetchedAt ? new Date(payload.fetchedAt).toLocaleTimeString() : '—'}${payload.stale ? ' (last good reading — the feed just failed)' : ''}`;
+  }
+  if (payload.failed) {
+    list.innerHTML = '<p class="muted">The launch feed could not be read — that is a data outage, not a quiet market. It will retry on the next refresh.</p>';
+    return;
   }
   if (!rows.length) {
     list.innerHTML = '<p class="muted">No boosted Solana launches to show right now.</p>';
@@ -2603,7 +2687,7 @@ function renderLaunches(payload) {
         <td>${fmtBig(r.volume24h)}</td>
         <td>${fmtBig(r.liquidityUsd)}</td>
         <td>${r.boosts != null ? esc(String(r.boosts)) : '—'}</td>
-        <td>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">DexScreener ↗</a>` : ''}</td>
+        <td>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">DexScreener ↗</a>` : ''}${r.address ? ` · <a href="https://rugcheck.xyz/tokens/${esc(r.address)}" target="_blank" rel="noopener">RugCheck ↗</a>` : ''}</td>
       </tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -3188,7 +3272,11 @@ form.querySelectorAll('.sell-pct').forEach((b) =>
 function setSizeUsd(usd) {
   const el = document.getElementById('f-size');
   if (!el || !(usd > 0)) return;
-  el.value = String(Math.round(usd * 100) / 100);
+  // Round DOWN to the cent, never up (Audit50 S6): the All-cash chip
+  // on $9,850.126 used to fill $9,850.13 — a size the account does
+  // not have, refused at confirm. A chip fill never exceeds the
+  // amount it was computed from.
+  el.value = String(Math.floor(usd * 100) / 100);
   updateSizeHint();
 }
 form.querySelectorAll('.size-chip').forEach((b) =>
@@ -3430,7 +3518,7 @@ async function runConfirm() {
       });
     }
     state.cash -= sizeUsd;
-    state.log.push({ ts: now, type: 'open', symbol: coin.symbol, name: coin.name, sizeUsd, price: coin.current_price, reason, exitPlan, exitTarget, exitStop, exitTrail, flags, slot: slotAtConfirm, slotCached, wallet: walletKey });
+    state.log.push({ ts: now, type: 'open', coinId: coin.id, symbol: coin.symbol, name: coin.name, sizeUsd, price: coin.current_price, reason, exitPlan, exitTarget, exitStop, exitTrail, flags, slot: slotAtConfirm, slotCached, wallet: walletKey });
   } else {
     const p = state.positions.find((x) => x.id === boxId);
     if (!p) return;
@@ -3458,7 +3546,8 @@ async function runConfirm() {
     // Old positions with only a written plan: the close carries the
     // written text as recorded and gets no verdict.
     if (exitTarget == null && exitStop == null && isLegacyPlan(p)) exitPlan = String(p.exitPlan).trim();
-    const planVerdict = planVerdictFor(exitTarget, exitStop, p.entryPrice ? pnl / (sellQty * p.entryPrice) : 0);
+    const planVerdict = planVerdictFor(exitTarget, exitStop, p.entryPrice ? pnl / (sellQty * p.entryPrice) : 0,
+      exitTrail, { trailFloorFrac: trailFloorFracOf(p) });
     // Hold time comes from the LOTS this sale actually consumed,
     // first-in first-out, quantity-weighted: a quick exit after a
     // later add reads as quick when most of what sold was bought
@@ -3476,7 +3565,7 @@ async function runConfirm() {
       if (lot.qty <= 1e-12) p.lots.shift();
     }
     const holdMs = sellQty > 0 ? weightedHold / sellQty : now - p.openedAt;
-    state.log.push({ ts: now, type: 'close', symbol: p.symbol, name: p.name, sizeUsd: proceeds, price: priceNow, reason, exitPlan, exitTarget, exitStop, exitTrail, pnl, holdMs, flags: closeFlags, planVerdict, sellPct: pctSold, openReasonCat: reasonCategory(p.reason), slot: slotAtConfirm, slotCached, wallet: walletKey });
+    state.log.push({ ts: now, type: 'close', coinId: p.coinId, symbol: p.symbol, name: p.name, sizeUsd: proceeds, price: priceNow, reason, exitPlan, exitTarget, exitStop, exitTrail, pnl, holdMs, flags: closeFlags, planVerdict, sellPct: pctSold, openReasonCat: reasonCategory(p.reason), slot: slotAtConfirm, slotCached, wallet: walletKey });
     if (pctSold >= 100) {
       state.positions = state.positions.filter((x) => x.id !== p.id);
     } else {
@@ -3815,7 +3904,7 @@ function buildSampleHistory() {
       });
     }
     state.cash -= step.size;
-    state.log.push({ ts: at, type: 'open', symbol: meta.symbol, name: meta.name, sizeUsd: step.size, price: step.price, reason, exitPlan, exitTarget, exitStop, flags, slot: null, slotCached: false, wallet: walletKey });
+    state.log.push({ ts: at, type: 'open', coinId: step.open, symbol: meta.symbol, name: meta.name, sizeUsd: step.size, price: step.price, reason, exitPlan, exitTarget, exitStop, flags, slot: null, slotCached: false, wallet: walletKey });
     state.lastTradeAt = at;
   };
 
@@ -3841,7 +3930,9 @@ function buildSampleHistory() {
     const exitStop = p.exitStop != null && Number.isFinite(p.exitStop) ? p.exitStop : null;
     let exitPlan = exitPlanText(exitTarget, exitStop);
     if (exitTarget == null && exitStop == null && isLegacyPlan(p)) exitPlan = String(p.exitPlan).trim();
-    const planVerdict = planVerdictFor(exitTarget, exitStop, p.entryPrice ? pnl / (sellQty * p.entryPrice) : 0);
+    const planVerdict = planVerdictFor(exitTarget, exitStop, p.entryPrice ? pnl / (sellQty * p.entryPrice) : 0,
+      p.exitTrail != null && Number.isFinite(p.exitTrail) ? p.exitTrail : null,
+      { trailFloorFrac: trailFloorFracOf(p) });
     if (!Array.isArray(p.lots) || !p.lots.length) p.lots = [{ ts: p.openedAt, qty: p.qty, price: p.entryPrice }];
     let toConsume = sellQty;
     let weightedHold = 0;
@@ -3854,7 +3945,7 @@ function buildSampleHistory() {
       if (lot.qty <= 1e-12) p.lots.shift();
     }
     const holdMs = sellQty > 0 ? weightedHold / sellQty : at - p.openedAt;
-    state.log.push({ ts: at, type: 'close', symbol: p.symbol, name: p.name, sizeUsd: proceeds, price: step.price, reason: '', exitPlan, exitTarget, exitStop, pnl, holdMs, flags, planVerdict, sellPct: pctSold, openReasonCat: reasonCategory(p.reason), slot: null, slotCached: false, wallet: walletKey });
+    state.log.push({ ts: at, type: 'close', coinId: p.coinId, symbol: p.symbol, name: p.name, sizeUsd: proceeds, price: step.price, reason: '', exitPlan, exitTarget, exitStop, pnl, holdMs, flags, planVerdict, sellPct: pctSold, openReasonCat: reasonCategory(p.reason), slot: null, slotCached: false, wallet: walletKey });
     if (pctSold >= 100) {
       state.positions = state.positions.filter((x) => x.id !== p.id);
     } else {

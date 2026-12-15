@@ -226,9 +226,10 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     run("state.log.filter((e) => e.type === 'close').length") === 1 &&
     run("state.log.find((e) => e.type === 'close').price") === 80 &&
     run("state.log.find((e) => e.type === 'close').pnl") === -500);
-  check('plan execution: the log entry names itself — autoPlan stop, the plan flag, a through-stop verdict (the price gapped past the stop between polls)',
+  check('plan execution: the log entry names itself — autoPlan stop, the plan note, a through-stop verdict (the price gapped past the stop between polls)',
     run("state.log.find((e) => e.type === 'close').autoPlan") === 'stop' &&
-    run("state.log.find((e) => e.type === 'close').flags.some((f) => f.includes('Plan executed — stop hit'))") === true &&
+    run("String(state.log.find((e) => e.type === 'close').planNote || '').includes('Plan executed — stop hit')") === true &&
+    run("state.log.find((e) => e.type === 'close').flags.some((f) => f.includes('Plan executed'))") === false &&
     run("state.log.find((e) => e.type === 'close').planVerdict") === 'through stop');
   check('plan execution: the banner over the positions card says what happened',
     !getEl('plan-exec-banner').classList.contains('hidden') && getEl('plan-exec-banner').innerHTML.includes('Sold Surge Token'));
@@ -2720,7 +2721,43 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       runX('state.positions.length') === 0 &&
       runX("state.log[state.log.length - 1].autoPlan") === 'trail' &&
       runX('state.log[state.log.length - 1].planVerdict') === 'on plan' &&
-      runX("state.log[state.log.length - 1].flags.some((f) => f.includes('Plan executed — trailing stop hit'))") === true);
+      runX("String(state.log[state.log.length - 1].planNote || '').includes('Plan executed — trailing stop hit')") === true &&
+      runX("state.log[state.log.length - 1].flags.some((f) => f.includes('Plan executed'))") === false);
+
+    // Audit50 S1(a): target + trail, NO stop — the trail closes the
+    // position at a LOSS. The old verdict called that an "unstopped
+    // loss"; the trail WAS the plan's loss limiter.
+    pxPrice = 100; await runX('loadMarkets()');
+    await buyX({ target: '20', trail: '10' });
+    pxPrice = 105; await runX('loadMarkets()'); // peak 105 → trail line 94.5
+    pxPrice = 94; await runX('loadMarkets()');  // through the line, at a loss
+    check('executor S1: a target+trail plan closed by its trail at a loss is on plan, not an unstopped loss (Audit50 S1a)',
+      runX('state.positions.length') === 0 &&
+      runX("state.log[state.log.length - 1].autoPlan") === 'trail' &&
+      runX('state.log[state.log.length - 1].planVerdict') === 'on plan');
+
+    // Audit50 S1(b): a trail-only plan closed BY HAND at a loss
+    // inside the trail's room earns the same verdict the desk
+    // execution gets — the old code gave it no verdict at all.
+    pxPrice = 100; await runX('loadMarkets()');
+    await buyX({ trail: '10' });
+    pxPrice = 105; await runX('loadMarkets()'); // peak 105 → trail line 94.5
+    pxPrice = 97; await runX('loadMarkets()');  // dipped, still above the line — rides
+    runX(`closePosition('${runX('state.positions[0].id')}')`);
+    runX('setSellPct(100)');
+    await submitX();
+    check('executor S1: a manual close of a trail-only plan inside the trail room is on plan too (Audit50 S1b)',
+      runX('state.positions.length') === 0 &&
+      runX('state.log[state.log.length - 1].planVerdict') === 'on plan' &&
+      runX('state.log[state.log.length - 1].autoPlan') === undefined);
+    check('executor S1: the plan text names the trail it judged (Audit50 S1c)',
+      runX('exitPlanText(null, null, 0.10)') === 'trail 10%' &&
+      runX('exitPlanText(0.2, null, 0.10)') === 'target 20%, trail 10%');
+    check('verdicts S1: a trail-only manual close past the trail line is through stop; a target-only loss stays unstopped; no plan, no verdict (Audit50 S1)',
+      runX("planVerdictFor(null, null, -0.25, 0.10, { trailFloorFrac: -0.10 })") === 'through stop' &&
+      runX("planVerdictFor(0.20, null, -0.05, null)") === 'unstopped loss' &&
+      runX("planVerdictFor(null, null, -0.05, null)") === null &&
+      runX("planVerdictFor(0.20, null, -0.055, 0.10, { executedBy: 'trail' })") === 'on plan');
 
     // Stop is judged before target when a wild print touches both.
     pxPrice = 100; await runX('loadMarkets()');
@@ -2759,6 +2796,93 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       runX2('state.positions.length') === 1 && runX2('runPlanExecutions().length') === 0);
     runX2('state.sample = true');
     check('executor: the scripted sample never executes', runX2('runPlanExecutions().length') === 0);
+  }
+
+  // ---- Audit50 B2: a desk-executed plan exit must score IDENTICALLY
+  // to the same exit closed by hand. The "Plan executed" line used to
+  // ride the trade's habit flags, and scoring counted it as a generic
+  // flagged close: −2 Habit Score points per execution (the auditor
+  // proved −12 over six identical trades). ----
+  {
+    const parityRun = async (executed) => {
+      const t = buildContext();
+      const g = t.getEl, run = t.run;
+      const prices = { par1: 100, par2: 100, par3: 100 };
+      t.setFetch(async (url) => url.includes('/api/markets')
+        ? { ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [
+            coinS('par1', 'Par One', 'pa1', prices.par1, 0, [90, 110]),
+            coinS('par2', 'Par Two', 'pa2', prices.par2, 0, [90, 110]),
+            coinS('par3', 'Par Three', 'pa3', prices.par3, 0, [90, 110])] }) }
+        : { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) });
+      await tick();
+      await run('loadMarkets()');
+      const submit = () => g('trade-form')._handlers.submit({ preventDefault() {} });
+      for (const id of ['par1', 'par2', 'par3']) {
+        run(`openTradeModal('${id}')`);
+        g('f-size').value = '1000';
+        g('f-exit-target').value = '';
+        g('f-exit-stop').value = '10';
+        g('f-exit-trail').value = '';
+        await submit();
+      }
+      if (executed) {
+        for (const id of ['par1', 'par2', 'par3']) prices[id] = 80;
+        await run('loadMarkets()'); // the refresh executes all three stops
+      } else {
+        run('markets.forEach((m) => { m.current_price = 80; })'); // prices land, no execution pass
+        for (const id of ['par1', 'par2', 'par3']) {
+          run(`closePosition('${run(`state.positions.find((p) => p.coinId === '${id}').id`)}')`);
+          run('setSellPct(100)');
+          await submit();
+        }
+      }
+      return { run };
+    };
+    const A = await parityRun(true);
+    const B = await parityRun(false);
+    const closesOf = (run) => run("state.log.filter((e) => e.type === 'close').map((e) => ({ coinId: e.coinId, flags: e.flags, planVerdict: e.planVerdict })).sort((a, b) => (a.coinId < b.coinId ? -1 : 1))");
+    check('B2 parity: all three stops executed in run A and all three hand closes landed in run B (Audit50 B2)',
+      A.run('state.positions.length') === 0 && B.run('state.positions.length') === 0 &&
+      A.run("state.log.filter((e) => e.type === 'close').length") === 3 &&
+      B.run("state.log.filter((e) => e.type === 'close').length") === 3);
+    check('B2 parity: the executed closes carry the plan note, never a plan flag (Audit50 B2)',
+      A.run("state.log.filter((e) => e.type === 'close').every((e) => String(e.planNote || '').includes('Plan executed — stop hit') && !e.flags.some((f) => f.includes('Plan executed')))") === true);
+    check('B2 parity: executed and manual closes carry IDENTICAL habit flags and verdicts (Audit50 B2)',
+      JSON.stringify(closesOf(A.run)) === JSON.stringify(closesOf(B.run)));
+    check('B2 parity: the Habit Score is identical for executed and manual exits (Audit50 B2)',
+      typeof A.run('habitReport().score.value') === 'number' &&
+      A.run('habitReport().score.value') === B.run('habitReport().score.value'));
+  }
+  {
+    // A history saved by the old build carries the line in flags;
+    // loading it moves the line to the plan note.
+    const tMig = buildContext({ 'uvutrades.v1': JSON.stringify({
+      cash: 9000, realized: -200,
+      positions: [],
+      log: [
+        { ts: 1700000000000, type: 'open', symbol: 'OLD', name: 'Old Token', sizeUsd: 1000, price: 100, reason: '', exitPlan: '', exitTarget: null, exitStop: -0.1, exitTrail: null, flags: [] },
+        { ts: 1700000060000, type: 'close', symbol: 'OLD', name: 'Old Token', sizeUsd: 800, price: 80, reason: '', exitPlan: '', exitTarget: null, exitStop: -0.1, exitTrail: null, pnl: -200, holdMs: 60000, flags: ['Plan executed — stop hit (auto, at $80.00)'], planVerdict: 'through stop', sellPct: 100 },
+      ],
+      lastCloseByCoin: {}, lastFullCloseByCoin: {}, lastClose: null, lastTradeAt: 1700000060000,
+    }) });
+    await tick(10);
+    check('B2 migration: a saved history\'s plan-execution flags move to the plan note on load (Audit50 B2)',
+      tMig.run("state.log[1].flags.some((f) => f.includes('Plan executed'))") === false &&
+      tMig.run("String(state.log[1].planNote || '').includes('Plan executed — stop hit')") === true);
+  }
+  {
+    // Audit50 S1(c), isolated: the "Followed the plan" credit's
+    // evidence used to describe the plan WITHOUT its trail ("on a
+    // target — · stop — plan" for a trail-only trade). The evidence
+    // must name the trail the verdict judged.
+    const tC = buildContext();
+    const runC = tC.run;
+    await tick();
+    runC(`state.log.push(
+      { ts: Date.now() - 120000, type: 'open', coinId: 'cred', symbol: 'CRD', name: 'Cred Token', sizeUsd: 1000, price: 100, reason: 'planned', exitPlan: '', exitTarget: null, exitStop: null, exitTrail: 0.10, flags: [] },
+      { ts: Date.now() - 60000, type: 'close', coinId: 'cred', symbol: 'CRD', name: 'Cred Token', sizeUsd: 970, price: 97, reason: '', exitPlan: '', exitTarget: null, exitStop: null, exitTrail: 0.10, pnl: -30, holdMs: 60000, flags: [], planVerdict: 'on plan', sellPct: 100 })`);
+    check('credits S1: the plan credit\'s evidence names the trail (Audit50 S1c)',
+      runC("creditsFor(state.log).some((c) => c.type === 'Followed the plan' && c.evidence.includes('on a trail 10% plan'))") === true);
   }
 
   // ---- watchlist + price alerts (gap audit Tier 0, block 5) ----
@@ -2808,6 +2932,23 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     wPrice = 80; await runW('loadMarkets()');
     check('alerts: placeholder prices never fire an alert',
       runW('state.priceAlerts.length') === 1);
+
+    // Audit50 S7: an alert set exactly AT the current price must not
+    // fire on a flat refresh — a crossing needs two sides.
+    wStub = false;
+    wPrice = 100; await runW('loadMarkets()'); // real prices back; the below-90 alert re-baselines at 100
+    runW("setPriceAlert(markets.find((c) => c.id === 'wone'), 100)");
+    check('alerts S7: an alert set at the current price is stored with its set-time baseline (Audit50 S7)',
+      runW('state.priceAlerts.length') === 2 && runW('state.priceAlerts[1].lastPrice') === 100);
+    await runW('loadMarkets()'); // a flat refresh at the same 100
+    check('alerts S7: a flat refresh at the set price fires nothing (Audit50 S7)',
+      runW('state.priceAlerts.length') === 2);
+    wPrice = 99; await runW('loadMarkets()');
+    check('alerts S7: dipping to the far side still fires nothing — no crossing yet (Audit50 S7)',
+      runW('state.priceAlerts.length') === 2);
+    wPrice = 100; await runW('loadMarkets()');
+    check('alerts S7: crossing back through the level fires the alert, once (Audit50 S7)',
+      runW('state.priceAlerts.length') === 1 && runW('state.priceAlerts[0].target') === 90);
   }
 
   // ---- buy-size preset chips (gap audit Tier 0, speed pack) ----
@@ -2834,6 +2975,13 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       gS('f-size-chips').style.display === 'none');
     runS("openTradeModal('s1')");
     check('size chips: the chip row returns in buy mode', gS('f-size-chips').style.display === '');
+    // Audit50 S6: the All-cash chip on $9,850.126 used to fill
+    // $9,850.13 — rounded UP past the cash on hand, refused at
+    // confirm. Chip fills round DOWN to the cent, always.
+    runS('state.cash = 9850.126');
+    runS('setSizeUsd(state.cash)');
+    check('size chips: an all-cash fill rounds DOWN to the cent, never past the cash (Audit50 S6)',
+      gS('f-size').value === '9850.12' && Number(gS('f-size').value) <= 9850.126);
   }
 
   // ---- launch board (gap audit Tier 0, block 6) ----
@@ -2853,15 +3001,70 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     check('launch board: a boosted token renders with its numbers and the outbound link',
       gL('launch-list').innerHTML.includes('Alpha Launch') && gL('launch-list').innerHTML.includes('dexscreener.com/solana/p2') &&
       gL('launch-source').textContent.includes('DexScreener'));
+    check('launch board: every row carries a RugCheck link for the token (Audit50 S5)',
+      gL('launch-list').innerHTML.includes('rugcheck.xyz/tokens/AAA'));
     tL.setFetch(async (url) => url.includes('/api/launches')
-      ? { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'DexScreener unreachable — the launch board is quiet right now', fetchedAt: new Date().toISOString(), launches: [] }) }
+      ? { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'DexScreener', fetchedAt: new Date().toISOString(), launches: [] }) }
       : { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [], markets: [] }) });
     await runL('loadLaunches()');
     check('launch board: an empty feed renders the quiet state, no invented rows',
       gL('launch-list').innerHTML.includes('No boosted Solana launches') && gL('launch-source').textContent.includes('quiet'));
+    // Audit50 S4, client side: a FAILED feed renders a failure —
+    // never the quiet line (a dead feed is not a quiet market).
+    tL.setFetch(async (url) => url.includes('/api/launches')
+      ? { ok: true, json: async () => ({ stubbed: false, failed: true, quiet: false, source: 'DexScreener could not be read — showing a failure, not a quiet market', fetchedAt: null, launches: [] }) }
+      : { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [], markets: [] }) });
+    await runL('loadLaunches()');
+    check('launch board: a failed feed renders a failure, not a quiet market (Audit50 S4)',
+      gL('launch-list').innerHTML.includes('data outage') && !gL('launch-source').textContent.includes('quiet right now'));
     const pageHtml4 = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
     check('launch board: the card states on its face that a boost is paid promotion, not endorsement',
       pageHtml4.includes('A boost is paid promotion on DexScreener'));
+    check('launch board: the card points at RugCheck, not the token view (Audit50 S5)',
+      pageHtml4.includes('check any of them on RugCheck') && !pageHtml4.includes("token view's due diligence"));
+  }
+
+  // ---- Audit50 S4, server side: a failed launch feed is never
+  // cached, never overwrites the last good board, and never reads
+  // as a quiet market. The feeds lane is stubbed at the module
+  // boundary (server.js calls feeds.dexBoostedLaunches). ----
+  {
+    const srv = require(path.join(__dirname, '..', 'server.js'));
+    const feedsMod = require(path.join(__dirname, '..', 'feeds.js'));
+    const realLane = feedsMod.dexBoostedLaunches;
+    const goodRows = [{ address: 'AAA', name: 'Alpha Launch', symbol: 'alp', priceUsd: 1.55, change24h: 13, volume24h: 90000, liquidityUsd: 25000, boosts: 500, url: 'https://dexscreener.com/solana/p2' }];
+    try {
+      srv.__resetLaunchesCache();
+      let feedCalls = 0;
+      feedsMod.dexBoostedLaunches = async () => { feedCalls += 1; return null; };
+      const failed1 = await srv.fetchLaunches();
+      check('launches S4: a failed feed with no good board reads as a FAILURE, not a quiet market (Audit50 S4)',
+        failed1.failed === true && failed1.quiet === false && failed1.launches.length === 0);
+      await srv.fetchLaunches();
+      check('launches S4: the failure is not cached — the next read retries the feed (Audit50 S4)',
+        feedCalls === 2);
+      feedsMod.dexBoostedLaunches = async () => { feedCalls += 1; return goodRows; };
+      const good = await srv.fetchLaunches();
+      check('launches S4: a good read caches and serves the board (Audit50 S4)',
+        good.quiet === false && good.launches.length === 1 && good.launches[0].address === 'AAA');
+      srv.__ageLaunchesCache(6 * 60_000); // past the 5-minute cache life
+      feedsMod.dexBoostedLaunches = async () => { feedCalls += 1; return null; };
+      const stale = await srv.fetchLaunches();
+      check('launches S4: a failure after a good board serves the last good board, marked stale — never a quiet empty (Audit50 S4)',
+        stale.stale === true && stale.failed !== true && stale.launches.length === 1 && stale.launches[0].address === 'AAA');
+      const callsBefore = feedCalls;
+      await srv.fetchLaunches();
+      check('launches S4: the stale serve did not refresh the cache — the feed is retried again (Audit50 S4)',
+        feedCalls === callsBefore + 1);
+      feedsMod.dexBoostedLaunches = async () => [];
+      srv.__resetLaunchesCache();
+      const quiet = await srv.fetchLaunches();
+      check('launches S4: a genuinely empty feed still reads quiet (Audit50 S4)',
+        quiet.quiet === true && quiet.failed !== true && quiet.launches.length === 0);
+    } finally {
+      feedsMod.dexBoostedLaunches = realLane;
+      srv.__resetLaunchesCache();
+    }
   }
 
   // ---- market mood meter: the unavailable state is shown, never faked ----
@@ -3382,12 +3585,25 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       runV("tradeMarkersFor(__solRow, chartPointsFor(__solRow, __candles48, '7d').points).length") === 2 &&
       runV("tradeMarkersFor(__solRow, chartPointsFor(__solRow, __candles48, '7d').points)[0].shape") === 'arrowUp' &&
       runV("tradeMarkersFor(__solRow, chartPointsFor(__solRow, __candles48, '7d').points)[1].shape") === 'arrowDown');
+    // Audit50 S2: markers match by token ID, and the scripted
+    // sample's trades never plot on a live chart (the sample's SOL
+    // story was pinned at $142.50/$168.90 over a real ~$56 line).
+    check('token view S2: a same-symbol impostor token gets none of solana\'s markers (Audit50 S2)',
+      runV("tradeMarkersFor({ id: 'solana-2', symbol: 'sol', name: 'Solana Two' }, chartPointsFor(__solRow, __candles48, '7d').points).length") === 0);
+    runV(`state.log.push({ ts: ${hourStart - H}, type: 'open', coinId: 'solana-2', symbol: 'sol', name: 'Solana Two', sizeUsd: 10, price: 42, flags: [] })`);
+    check('token view S2: an ID-stamped trade plots only on its own token (Audit50 S2)',
+      runV("tradeMarkersFor(__solRow, chartPointsFor(__solRow, __candles48, '7d').points).length") === 2 &&
+      runV("tradeMarkersFor({ id: 'solana-2', symbol: 'sol', name: 'Solana Two' }, chartPointsFor(__solRow, __candles48, '7d').points).length") === 1);
+    runV('state.sample = true');
+    check('token view S2: in the scripted sample, NO trades plot on the live chart (Audit50 S2)',
+      runV("tradeMarkersFor(__solRow, chartPointsFor(__solRow, __candles48, '7d').points).length") === 0);
+    runV('state.sample = false');
     // The full panel: candles + pool facts from /api/candles, the
     // single-token risk answer (band, LP lock, insiders, holders).
     tV.setFetch(async (url) => {
       const u = String(url);
       if (u.includes('/api/candles')) return { ok: true, json: async () => ({ candles: candles48, pool: { reserveUsd: 5_000_000, volume24hUsd: 2_500_000, buys24h: 1840, sells24h: 1102, poolCreatedAt: '2024-02-03T04:05:06Z', poolName: 'SOL / USDC' }, source: 'GeckoTerminal hourly candles (CoinGecko onchain)' }) };
-      if (u.includes('/api/risk')) return { ok: true, json: async () => ({ risks: { solana: { scoreNormalised: 20, band: 'Good', risks: [{ name: 'Low liquidity', level: 'warn', description: '' }], topRisk: 'Low liquidity', lpLockedPct: 62, mintAuthority: false, freezeAuthority: false, insiders: { networks: 1, wallets: 48, stillHeldPct: 0.086, types: { transfer: 1 }, warningParts: ['1 insider network, 48 linked wallets — transfer networks still hold 0.086% of supply (RugCheck)'], badgeSuffix: 'insider networks still hold 0.086%' }, holders: { totalHolders: 2_131_289, top1Pct: 10.62, top10Pct: 40.34, insiderHolders: 0, creator: '9AhKqLR67hwapvG8SA2JFXaCshXc9nALJjpKaHZrsbkw', creatorTokenCount: null } } }, source: 'RugCheck' }) };
+      if (u.includes('/api/risk')) return { ok: true, json: async () => ({ risks: { solana: { scoreNormalised: 20, band: 'Good', risks: [{ name: 'Low liquidity', level: 'warn', description: '' }], topRisk: 'Low liquidity', lpLockedPct: 62, mintAuthority: false, freezeAuthority: false, insiders: { networks: 1, wallets: 48, stillHeldPct: null, types: { transfer: 1 }, warningParts: ['1 insider network, 48 linked wallets — transfer networks detected on this token (RugCheck)'], badgeSuffix: null }, holders: { totalHolders: 2_131_289, top1Pct: 10.62, top10Pct: 40.34, insiderHolders: 0, creator: '9AhKqLR67hwapvG8SA2JFXaCshXc9nALJjpKaHZrsbkw', creatorTokenCount: null } } }, source: 'RugCheck' }) };
       if (u.includes('/api/markets')) return { ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [solRow] }) };
       return { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) };
     });
@@ -3404,7 +3620,8 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       gV('token-stats').innerHTML.includes('Pool buys / sells (24h)') && gV('token-stats').innerHTML.includes('1,840 / 1,102'));
     check('token view: the diligence panel shows the LP lock, the insider line and the holder facts',
       gV('token-diligence').innerHTML.includes('Liquidity locked:') && gV('token-diligence').innerHTML.includes('62%') &&
-      gV('token-diligence').innerHTML.includes('transfer networks still hold 0.086%') &&
+      gV('token-diligence').innerHTML.includes('transfer networks detected on this token') &&
+      !gV('token-diligence').innerHTML.includes('% of supply') &&
       gV('token-diligence').innerHTML.includes('2,131,289 holders') && gV('token-diligence').innerHTML.includes('top 10 hold 40.3%'));
     check('token view: the insider wording never says "bundlers"',
       !gV('token-diligence').innerHTML.toLowerCase().includes('bundler'));
