@@ -65,9 +65,10 @@ a walk-away. P&L is displayed in full —
 win rate, realized P&L, payoff ratio — and never scored: the grade
 judges decisions, not outcomes. The report also measures plan fidelity
 (how often you stated a plan, your results split by stated reason, and
-whether exits landed inside the exit plan — two numbers, a target
-percent and a stop percent) — printed, never
-scored. A reason is welcome — one tap on a chip, or a sentence of your
+whether exits landed inside the exit plan — a target percent, a
+stop percent, and a trailing-stop percent) — printed, never
+scored. The plan itself is live, though: while the desk is open it
+executes (see "Plans that execute" below). A reason is welcome — one tap on a chip, or a sentence of your
 own — but it is never required, and no flag ever depends on it.
 
 No real funds, no real trades — the discipline is the product.
@@ -320,19 +321,42 @@ This entry was built entirely during the hackathon window (from 1 Dec):
   Greed meter.
 - The **first-visit sample preload**: a graded sample history loaded
   for new visitors, badged as a sample, one tap back to their own desk.
+- The **token view**: click any token for a real chart — GeckoTerminal
+  pool candles (24H / 7D), falling back to CoinGecko's own closes,
+  labelled either way and never dressed up as candles — with your own
+  buys and sells marked on it, the full stats grid, and a
+  due-diligence panel: RugCheck band and named risks, LP lock,
+  mint/freeze authority, the insider-network read, and holder facts
+  (total holders, top-1 / top-10 concentration, the creator wallet).
+- **Plans that execute**: the exit plan set at entry — target, stop,
+  and a trailing stop off the highest price since entry — now runs on
+  the desk's price poller. A fresh price touching a level sells the
+  whole position at that price and books it in the decision log as a
+  plan execution, judged by the same plan verdicts as a manual exit.
+  Placeholder prices, stale prices and the sample never execute.
+- A **watchlist and price alerts**: star screener rows, filter to
+  just the watched set, and set one-shot in-page alerts from the
+  token view — a fresh price crossing the level posts a notice over
+  the screener and the alert is spent. Nothing is sent anywhere.
+- The **launch board**: the most-boosted Solana tokens on
+  DexScreener with live pair numbers, labelled on its face as paid
+  promotion — visibility, not endorsement — and discovery-only.
+- **Buy-size preset chips** in the trade box ($100–$1,000, or a
+  share of paper cash): a keyboard shortcut that fills the size
+  field — the pre-trade habit flags still run before any confirm.
 
 ## Testing
 
-**818 checks, all passing**, in six zero-dependency suites:
+**885 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
-| Desk end-to-end | 447 | `npm test` |
+| Desk end-to-end | 496 | `npm test` |
 | Mirror (API + service) | 87 | `npm run test:mirror` |
 | Mirror engine | 146 | `node test/mirror-engine.test.js` |
 | Mirror proof receipts | 30 | `npm run test:proof` |
 | Calibration | 28 | `npm run test:calibration` |
-| Data feeds / failover | 80 | `npm run test:feeds` |
+| Data feeds / failover | 98 | `npm run test:feeds` |
 
 The calibration suite runs scripted trader archetypes through the
 grading engine to prove the scores separate them: a disciplined
