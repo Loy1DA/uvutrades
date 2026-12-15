@@ -3680,7 +3680,27 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     runV('state.sample = true');
     check('token view S2: in the scripted sample, NO trades plot on the live chart (Audit50 S2)',
       runV("tradeMarkersFor(__solRow, chartPointsFor(__solRow, __candles48, '7d').points).length") === 0);
+    // Audit50 re-check S-N1: the "sample's trades are not plotted"
+    // note is scoped to tokens the sample actually traded — the
+    // seed history traded solana and bitcoin, never dogecoin.
+    check('token view S-N1: the sample chart note is scoped to tokens the sample traded (Audit50 re-check S-N1)',
+      runV('sampleTradedCoin(__solRow)') === true &&
+      runV("sampleTradedCoin({ id: 'dogecoin', symbol: 'doge', name: 'Dogecoin' })") === false);
     runV('state.sample = false');
+    // Audit50 re-check S-N3: the closes note is neutral — closes
+    // are the normal case, not a feed failure.
+    check('token view S-N3: the closes source note is neutral, with no failure wording (Audit50 re-check S-N3)',
+      runV("chartPointsFor(__solRow, null, '7d').source") === 'Hourly closes · CoinGecko');
+    // Audit50 re-check S-N2: the series ends at the LIVE price, so
+    // the chart's tag agrees with the header — the sparkline's own
+    // last close (150) is stale next to the live 155.
+    tV.sandbox.__liveRow = { ...solRow, current_price: 155 };
+    check('token view S-N2: the closes series ends at the live price (Audit50 re-check S-N2)',
+      runV("chartPointsFor(__liveRow, null, '7d').points.length") === 168 &&
+      runV("chartPointsFor(__liveRow, null, '7d').points[167].value") === 155);
+    check('token view S-N2: the last candle closes at the live price too (Audit50 re-check S-N2)',
+      runV("chartPointsFor(__liveRow, __candles48, '7d').points[47].close") === 155 &&
+      runV("chartPointsFor(__liveRow, __candles48, '7d').points[47].high") === 155);
     // The full panel: candles + pool facts from /api/candles, the
     // single-token risk answer (band, LP lock, insiders, holders).
     tV.setFetch(async (url) => {
@@ -3710,7 +3730,27 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       !gV('token-diligence').innerHTML.toLowerCase().includes('bundler'));
     check('token view: without the chart library the panel says so and still stands (the live page ships it)',
       gV('token-chart-note').textContent.includes('chart library did not load'));
+    // Audit50 re-check S-N1: in the sample, the alert box itself
+    // says alerts never fire there — the judge sets one in this
+    // box, so the honesty lives in this box. Same for the stars:
+    // the screener carries the watchlist note while the sample is up.
+    runV('state.sample = true');
+    runV('renderTmAlerts(__solRow)');
+    check('token view S-N1: the alert box says alerts fire on your own desk, not the sample (Audit50 re-check S-N1)',
+      gV('tm-alerts').innerHTML.includes('alerts fire on your own desk, not the sample'));
+    runV('renderScreener()');
+    check('token view S-N1: the screener says watchlist stars live on your own desk while the sample is up (Audit50 re-check S-N1)',
+      gV('watch-note').textContent.includes('watchlist stars live on your own desk') &&
+      !gV('watch-note').classList.contains('hidden'));
+    runV('state.sample = false');
+    runV('renderTmAlerts(__solRow)');
+    runV('renderScreener()');
+    check('token view S-N1: both sample notes retire on the trader\'s own desk (Audit50 re-check S-N1)',
+      !gV('tm-alerts').innerHTML.includes('not the sample') &&
+      gV('watch-note').classList.contains('hidden'));
     const pageHtml2 = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    check('token view S-N7: the alert field carries the set-above-or-below helper (Audit50 re-check S-N7)',
+      pageHtml2.includes('Set the level above or below the current price'));
     check('token view: the page loads the vendored Lightweight Charts build before app.js, and the file ships',
       pageHtml2.indexOf('lightweight-charts.standalone.production.js') !== -1 &&
       pageHtml2.indexOf('lightweight-charts.standalone.production.js') < pageHtml2.indexOf('src="app.js"') &&

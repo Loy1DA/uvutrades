@@ -944,10 +944,21 @@ let tokenChartSeq = 0;
  * candles.
  */
 function chartPointsFor(coin, candles, tf) {
+  const live = coin && Number.isFinite(coin.current_price) ? coin.current_price : null;
   if (Array.isArray(candles) && candles.length >= 2) {
     let pts = candles.map((c) => ({ time: Math.floor(c.ts / 1000), open: c.open, high: c.high, low: c.low, close: c.close }));
     if (tf === '24h') { const cut = pts[pts.length - 1].time - 24 * 3600; pts = pts.filter((p) => p.time >= cut); }
-    if (pts.length >= 2) return { kind: 'candles', points: pts, source: 'Hourly candles · GeckoTerminal (CoinGecko onchain)' };
+    if (pts.length >= 2) {
+      // The last candle is still forming: its close is the live
+      // price, so the chart's tag agrees with the header (S-N2).
+      if (live != null) {
+        const lastC = pts[pts.length - 1];
+        lastC.close = live;
+        lastC.high = Math.max(lastC.high, live);
+        lastC.low = Math.min(lastC.low, live);
+      }
+      return { kind: 'candles', points: pts, source: 'Hourly candles · GeckoTerminal (CoinGecko onchain)' };
+    }
   }
   const closes = sparkPrices(coin);
   if (closes.length >= 2) {
@@ -957,11 +968,23 @@ function chartPointsFor(coin, candles, tf) {
     let pts = closes.map((v, i) => ({ time: nowSec - (closes.length - 1 - i) * step, value: v }));
     if (tf === '24h' && !daily) { const cut = pts[pts.length - 1].time - 24 * 3600; pts = pts.filter((p) => p.time >= cut); }
     if (pts.length >= 2) {
+      // The series' last point is the live price (Audit50 re-check
+      // S-N2): the newest sparkline close can be an hour old, so the
+      // chart's price tag disagreed with the header. The final
+      // synthesized close is stamped "now" — the live price takes
+      // its place (or is appended, if a series ever ends earlier).
+      // The note names the source neutrally (S-N3): closes are the
+      // normal case, not a failure.
+      if (live != null) {
+        const lastPt = pts[pts.length - 1];
+        if (lastPt.time < nowSec) pts.push({ time: nowSec, value: live });
+        else lastPt.value = live;
+      }
       return {
         kind: 'line', points: pts,
         source: daily
-          ? 'Daily closes · fallback feeds — candle data did not answer for this token, so the chart draws closes'
-          : 'Hourly closes · CoinGecko — candle data did not answer for this token, so the chart draws closes',
+          ? 'Daily closes · fallback feeds'
+          : 'Hourly closes · CoinGecko',
       };
     }
   }
@@ -992,6 +1015,20 @@ function tradeMarkersFor(coin, points) {
     .map((m) => (m.e.type === 'open'
       ? { time: m.time, position: 'belowBar', color: '#14f195', shape: 'arrowUp', text: `Buy ${fmtPrice(m.e.price)}` }
       : { time: m.time, position: 'aboveBar', color: '#ff5d7a', shape: 'arrowDown', text: `Sell ${fmtPrice(m.e.price)}` }));
+}
+
+/** Did the scripted sample trade this token? Same matching as the
+ * markers: by token ID, legacy entries by symbol AND name. Used to
+ * scope the chart's sample note (Audit50 re-check S-N1): the note
+ * "the sample's trades are not plotted" used to print on EVERY
+ * token in sample mode, including ones the sample never touched. */
+function sampleTradedCoin(coin) {
+  if (!coin) return false;
+  const sym = String(coin.symbol || '').toLowerCase();
+  const name = String(coin.name || '').toLowerCase();
+  return state.log.some((e) => (e.coinId != null
+    ? e.coinId === coin.id
+    : String(e.symbol || '').toLowerCase() === sym && String(e.name || '').toLowerCase() === name));
 }
 
 function destroyTokenChart() {
@@ -1037,7 +1074,7 @@ function renderTokenChart() {
   tokenChart.timeScale().fitContent();
   if (note) {
     note.textContent = data.source + (state.sample
-      ? ' · the sample’s trades are not plotted on the live chart'
+      ? (sampleTradedCoin(coin) ? ' · the sample’s trades are not plotted on the live chart' : '')
       : markers.length
         ? ` · ${markers.length} of your trades plotted` : ' · your trades on this token will plot here');
   }
@@ -1459,6 +1496,16 @@ function renderScreener() {
   }
   const visible = visibleMarkets();
   renderSearchCount(visible.length);
+  // Sample honesty (Audit50 re-check S-N1): stars set in the
+  // scripted sample are dropped when it exits, like its alerts —
+  // the note lives here, where the stars are.
+  const watchNote = document.getElementById('watch-note');
+  if (watchNote) {
+    watchNote.textContent = state.sample
+      ? 'You are looking at the sample desk: watchlist stars live on your own desk, not the sample — anything starred here is dropped when you leave the sample.'
+      : '';
+    watchNote.classList.toggle('hidden', !state.sample);
+  }
   if (!markets.length) {
     body.innerHTML = marketsError
       ? '<tr><td colspan="10" class="muted">Market data failed to load. Check your connection and hit <strong>Refresh prices</strong> above.</td></tr>'
@@ -2671,9 +2718,15 @@ function renderTmAlerts(coin) {
   const box = document.getElementById('tm-alerts');
   if (!box || !coin) return;
   const mine = pendingAlerts().filter((a) => a.coinId === coin.id);
-  box.innerHTML = mine.length
+  // Sample honesty (Audit50 re-check S-N1): alerts never fire in
+  // the scripted sample and are dropped when it exits — say so in
+  // the box where the judge sets one, not just in the fine print.
+  const sampleNote = state.sample
+    ? '<p class="muted small">You are looking at the sample desk: alerts fire on your own desk, not the sample — anything set here never fires and is dropped when you leave the sample.</p>'
+    : '';
+  box.innerHTML = sampleNote + (mine.length
     ? mine.map((a) => `<p class="small">Alert set: ${esc(a.name)} ${a.dir} ${fmtPrice(a.target)} <button type="button" class="btn btn-ghost btn-small" data-alert-remove="${esc(a.id)}">Remove</button></p>`).join('')
-    : '<p class="muted small">No alert set on this token.</p>';
+    : '<p class="muted small">No alert set on this token.</p>');
   box.querySelectorAll('[data-alert-remove]').forEach((btn) =>
     btn.addEventListener('click', () => { removePriceAlert(btn.dataset.alertRemove); renderTmAlerts(coin); }));
 }
