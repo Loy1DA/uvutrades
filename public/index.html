@@ -365,6 +365,15 @@
         <input id="f-size" type="number" min="1" step="any" required placeholder="e.g. 500">
       </label>
       <p id="f-size-hint" class="muted small"></p>
+      <div id="f-size-chips" class="chip-row" role="group" aria-label="Buy size presets">
+        <button type="button" class="chip size-chip" data-usd="100">$100</button>
+        <button type="button" class="chip size-chip" data-usd="250">$250</button>
+        <button type="button" class="chip size-chip" data-usd="500">$500</button>
+        <button type="button" class="chip size-chip" data-usd="1000">$1,000</button>
+        <button type="button" class="chip size-chip" data-pct-of-cash="25">25% of cash</button>
+        <button type="button" class="chip size-chip" data-pct-of-cash="50">50% of cash</button>
+        <button type="button" class="chip size-chip" data-pct-of-cash="100">All cash</button>
+      </div>
       <div id="f-sell-wrap" class="hidden">
         <p class="muted small sell-q">How much of this position do you want to sell?</p>
         <div class="chip-row" role="group" aria-label="Sell percentage presets">

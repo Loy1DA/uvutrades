@@ -2810,6 +2810,32 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       runW('state.priceAlerts.length') === 1);
   }
 
+  // ---- buy-size preset chips (gap audit Tier 0, speed pack) ----
+  {
+    const pageHtml3 = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    check('size chips: the trade box carries fixed and percent-of-cash presets',
+      pageHtml3.includes('data-usd="100"') && pageHtml3.includes('data-usd="1000"') &&
+      pageHtml3.includes('data-pct-of-cash="25"') && pageHtml3.includes('data-pct-of-cash="100"'));
+    const tS = buildContext();
+    const gS = tS.getEl, runS = tS.run;
+    tS.setPayload({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [coin('s1', 'SizeOne', 's1', 10, 0)] });
+    await tick();
+    runS("openTradeModal('s1')");
+    runS('setSizeUsd(250)');
+    check('size chips: a preset fills the size box and the hint follows',
+      gS('f-size').value === '250' && gS('f-size-hint').textContent.includes('2.5%'));
+    runS('setSizeUsd(state.cash * 50 / 100)');
+    check('size chips: a percent-of-cash preset fills half the account',
+      gS('f-size').value === '5000');
+    gS('f-reason').value = 'Chip test position.';
+    await gS('trade-form')._handlers.submit({ preventDefault() {} });
+    runS(`closePosition('${runS('state.positions[0].id')}')`);
+    check('size chips: the chip row hides in sell mode, like the size box itself',
+      gS('f-size-chips').style.display === 'none');
+    runS("openTradeModal('s1')");
+    check('size chips: the chip row returns in buy mode', gS('f-size-chips').style.display === '');
+  }
+
   // ---- market mood meter: the unavailable state is shown, never faked ----
   {
     const tM = buildContext();

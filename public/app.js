@@ -3068,6 +3068,7 @@ function openTradeModal(coinId) {
   document.getElementById('trade-title').textContent = `Paper buy — ${coin.name}`;
   document.getElementById('trade-submit').textContent = 'Confirm paper buy';
   document.getElementById('f-size-wrap').style.display = '';
+  document.getElementById('f-size-chips').style.display = '';
   document.getElementById('f-size').disabled = false; // the sell box disables it; buying needs it live
   document.getElementById('f-sell-wrap').classList.add('hidden');
   setExitLock(false);
@@ -3131,6 +3132,21 @@ function updateSellSummary() {
 
 form.querySelectorAll('.sell-pct').forEach((b) =>
   b.addEventListener('click', () => setSellPct(Number(b.dataset.pct))));
+// Buy-size preset chips (gap audit Tier 0, speed pack): one tap fills
+// the size box — the pre-trade flags and the confirm flow still run
+// exactly as for a typed size; a chip is a keyboard shortcut, not a
+// shortcut around the habit check.
+function setSizeUsd(usd) {
+  const el = document.getElementById('f-size');
+  if (!el || !(usd > 0)) return;
+  el.value = String(Math.round(usd * 100) / 100);
+  updateSizeHint();
+}
+form.querySelectorAll('.size-chip').forEach((b) =>
+  b.addEventListener('click', () => {
+    if (b.dataset.usd) setSizeUsd(Number(b.dataset.usd));
+    else if (b.dataset.pctOfCash) setSizeUsd(state.cash * Number(b.dataset.pctOfCash) / 100);
+  }));
 const sellPctInput = document.getElementById('f-sell-pct');
 if (sellPctInput) {
   sellPctInput.addEventListener('input', () => {
@@ -3206,6 +3222,7 @@ function closePosition(positionId) {
   document.getElementById('trade-title').textContent = `Sell — ${p.name}`;
   document.getElementById('trade-submit').textContent = 'Confirm sale';
   document.getElementById('f-size-wrap').style.display = 'none';
+  document.getElementById('f-size-chips').style.display = 'none';
   document.getElementById('f-sell-wrap').classList.remove('hidden');
   setSellPct(50);
   document.getElementById('f-size').value = Math.round(p.qty * p.entryPrice);
