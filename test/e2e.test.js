@@ -2519,6 +2519,17 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     appJs.includes('`Realized P&L (${fees}): ${mirrorMoney(r.realized && r.realized.usd)}`') &&
     appJs.includes('Counted from closes in this window whose buys are in the window too. Sells of holdings bought before the window are left out, and open positions are never marked.') &&
     appJs.indexOf('Realized P&L (${fees})') < appJs.indexOf('What each habit cost you'));
+  check('mirror grade: the report face carries the wallet grade — Habit Score with deductions, credits, career lines and the opens count it rests on (WQ-10 reversed, Eric 2026-12-15)',
+    appJs.includes("'Wallet grade — Habit Score (provisional)'") && appJs.includes("'Wallet grade — Habit Score'") &&
+    appJs.includes('Provisional — this grade rests on ${grade.windowOpens} open') &&
+    appJs.includes('Deductions: ${grade.deductions.map') && appJs.includes('Credits earned: +${grade.creditPoints}') &&
+    appJs.includes('Career patterns (before this window, half price): ${grade.careerDeductions.map') &&
+    appJs.indexOf('const grade = r.grade') > appJs.indexOf('function renderMirror') &&
+    appJs.indexOf('const grade = r.grade') < appJs.indexOf('Habit flags —'));
+  check('mirror copy: no surface still promises "never a score" — the page and the coverage line tell the new truth',
+    !pageHtml.includes('never a score') &&
+    pageHtml.includes('then grades the wallet with the same Habit Score') &&
+    appJs.includes('The Mirror grades this wallet with the same Habit Score as the paper desk'));
 
   // ---- free-feed failover layer: liquidity column, fallback attribution, stale board ----
   {

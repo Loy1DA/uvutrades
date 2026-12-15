@@ -4589,6 +4589,46 @@ function renderMirror(j) {
   stats.appendChild(mirrorStat('Clean streak', String(r.cleanStreak != null ? r.cleanStreak : '—')));
   mirrorResults.appendChild(stats);
 
+  // The grade (WQ-10 reversed, Eric 2026-12-15): the wallet's Habit
+  // Score — the desk's own score computed over this wallet's opens,
+  // printed with its evidence and the opens count it rests on, in the
+  // desk Habit Report's own presentation.
+  const grade = r.grade;
+  if (grade) {
+    const gbox = mirrorEl('div', 'report-score');
+    gbox.appendChild(mirrorEl('span', 'label', grade.provisional ? 'Wallet grade — Habit Score (provisional)' : 'Wallet grade — Habit Score'));
+    gbox.appendChild(mirrorEl('strong', 'score-big', String(grade.value)));
+    gbox.appendChild(mirrorEl('span', 'muted', ' / 100'));
+    mirrorResults.appendChild(gbox);
+    mirrorResults.appendChild(mirrorEl('p', 'muted small', grade.provisional
+      ? `Provisional — this grade rests on ${grade.windowOpens} open${grade.windowOpens === 1 ? '' : 's'} in the last 30 days (the full grade window is the last 20 opens). The same Habit Score as the paper desk — same flags, same prices, same credits — computed over this wallet's swaps, ${fees}.`
+      : grade.opens > grade.windowOpens
+        ? `Grade covers your last ${grade.windowOpens} opens — older trades age out. The same Habit Score as the paper desk, computed over this wallet's swaps, ${fees}.`
+        : `This grade rests on ${grade.windowOpens} opens in the last 30 days. The same Habit Score as the paper desk, computed over this wallet's swaps, ${fees}.`));
+    mirrorResults.appendChild(mirrorEl('p', 'muted small', grade.deductions.length
+      ? `Deductions: ${grade.deductions.map((d) => `${d.type} ×${d.count} — −${d.points}`).join(' · ')}`
+      : 'Deductions: none — a clean sheet.'));
+    if (grade.careerDeductions && grade.careerDeductions.length) {
+      mirrorResults.appendChild(mirrorEl('p', 'muted small', `Career patterns (before this window, half price): ${grade.careerDeductions.map((d) => `${d.type} — −${d.points}`).join(' · ')}`));
+      for (const d of grade.careerDeductions) {
+        if (d.sentence) mirrorResults.appendChild(mirrorEl('p', 'pattern-line', d.sentence));
+      }
+    }
+    mirrorResults.appendChild(mirrorEl('p', 'muted small', grade.credits.length
+      ? `Credits earned: +${grade.creditPoints} — ${grade.credits.map((c) => `${c.type} ×${c.count} — +${c.points}`).join(' · ')}`
+      : 'Credits earned: none yet — steady sizing and walking away after a losing streak earn points back.'));
+    if (grade.uvu) {
+      const uv = mirrorEl('p', null, '');
+      uv.appendChild(document.createTextNode('You vs You: last '));
+      uv.appendChild(mirrorEl('strong', null, `${grade.uvu.recentCount} opens ${grade.uvu.recent}`));
+      uv.appendChild(document.createTextNode(` · the ${grade.uvu.priorCount} before `));
+      uv.appendChild(mirrorEl('strong', null, String(grade.uvu.prior)));
+      uv.appendChild(document.createTextNode(' · '));
+      uv.appendChild(mirrorEl('strong', grade.uvu.delta >= 0 ? 'pos' : 'neg', `${grade.uvu.delta >= 0 ? '+' : ''}${grade.uvu.delta}`));
+      mirrorResults.appendChild(uv);
+    }
+  }
+
   const patterns = r.patterns || {};
   for (const key of ['disposition', 'tilt', 'martingale', 'pace']) {
     let text = patterns[key];
@@ -4599,15 +4639,10 @@ function renderMirror(j) {
     mirrorResults.appendChild(mirrorEl('p', 'pattern-line', text));
   }
 
-  // Career patterns: the same four patterns over the part of the
-  // window older than the most recent 20 swaps — reported at half
-  // their desk price, never scored here.
-  if (Array.isArray(r.careerPatterns) && r.careerPatterns.length) {
-    mirrorResults.appendChild(mirrorEl('p', 'muted small', 'Career patterns — from before your most recent 20 swaps (half price on the desk, reported only here):'));
-    for (const cp of r.careerPatterns) {
-      if (cp.sentence) mirrorResults.appendChild(mirrorEl('p', 'pattern-line', cp.sentence));
-    }
-  }
+  // Career patterns are no longer a separate section: since the grade
+  // shipped (WQ-10 reversed), the patterns from before the grade
+  // window ride inside the grade block above as its career deduction
+  // lines, sentences attached — the desk's own presentation.
 
   const types = (r.flagsByType || []).filter((f) => f.count > 0);
   if (types.length) {
@@ -4632,8 +4667,9 @@ function renderMirror(j) {
     mirrorResults.appendChild(mirrorEl('p', 'muted', 'No habit flags fired on this window — clean trading.'));
   }
 
-  // The good side, recognition only — the Mirror never scores, so a
-  // credit here is a named habit with its receipts, not points.
+  // The good side — the same good habits the grade's credits are
+  // priced from, shown here in full: a named habit with its receipts.
+  // (The grade block above carries the points; this is the evidence.)
   const creditTypes = (r.credits || []).filter((c) => c.count > 0);
   if (creditTypes.length) {
     const head = mirrorEl('p', null, 'What\'s working — good habits');
@@ -4685,7 +4721,7 @@ function renderMirror(j) {
   }
 
   if (m.skipped && m.skipped.text) mirrorResults.appendChild(mirrorEl('p', 'muted small', m.skipped.text));
-  if (m.coverage && m.coverage.line) mirrorResults.appendChild(mirrorEl('p', 'muted small', `Checks: ${m.coverage.line}. The Mirror shows flags, good-habit credits and patterns, not a score — and it can't judge plan fidelity, because wallet trades carry no typed plan.`));
+  if (m.coverage && m.coverage.line) mirrorResults.appendChild(mirrorEl('p', 'muted small', `Checks: ${m.coverage.line}. The Mirror grades this wallet with the same Habit Score as the paper desk — flags, good-habit credits and patterns — and it can't judge plan fidelity, because wallet trades carry no typed plan.`));
   if (m.cached) mirrorResults.appendChild(mirrorEl('p', 'muted small', `This report was generated ${m.cacheAgeSeconds != null ? m.cacheAgeSeconds : '?'}s ago and is cached briefly — a fresh read unlocks in ${m.refreshAvailableInSeconds != null ? m.refreshAvailableInSeconds : '?'}s.`));
 }
 

@@ -108,8 +108,13 @@ if that walk reads nothing at all, a Helius parsed-events walk stands
 behind it — see [Data providers](docs/data-providers.md)), normalises
 them into buys and sells, and runs the habit checks on them: flags
 with receipts, the four patterns, realized P&L and payoff ratio, and
-a "what each habit cost you" column — all labelled **before fees**,
-and never as a score: the Mirror is recognition-only. Wallet data
+a "what each habit cost you" column — all labelled **before fees**.
+And the Mirror **grades the wallet**: the same Habit Score as the
+paper desk — the desk's own scoring over the wallet's opens in the
+window (last 20, with the half-price career layer), printed with its
+deduction and credit lines and the opens count it rests on. Under the
+full 20-open window the grade is labelled provisional; a wallet with
+no trades in the window gets no grade. Wallet data
 carries no frozen plan, so the Mirror runs **5 of the 11** flag types;
 the other six are listed in the report as not available on wallet
 data, with the reason — never silently shown as clean. Paper trades
@@ -312,8 +317,9 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 - The What's Cooking panel: CoinGecko trending narratives with
   snapshot-diffed freshness labels, folded into the same app.
 - The **Wallet Mirror**: the same engine run server-side over a real
-  wallet's reconstructed swaps (30 days / 300 swaps), recognition-only,
-  with on-chain proof receipts for individual flags.
+  wallet's reconstructed swaps (30 days / 300 swaps), grading the
+  wallet with the same Habit Score, with on-chain proof receipts for
+  individual flags.
 - The **free-feed failover layer** and the **Market Mood** section:
   DexScreener, Jupiter, DeFiLlama, Helius, RugCheck and GeckoTerminal
   supplementing CoinGecko under the honesty rules in
@@ -350,13 +356,13 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 ## Testing
 
-**952 checks, all passing**, in six zero-dependency suites:
+**958 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
-| Desk end-to-end | 556 | `npm test` |
+| Desk end-to-end | 558 | `npm test` |
 | Mirror (API + service) | 87 | `npm run test:mirror` |
-| Mirror engine | 146 | `node test/mirror-engine.test.js` |
+| Mirror engine | 150 | `node test/mirror-engine.test.js` |
 | Mirror proof receipts | 30 | `npm run test:proof` |
 | Calibration | 28 | `npm run test:calibration` |
 | Data feeds / failover | 105 | `npm run test:feeds` |
