@@ -67,7 +67,7 @@ judges decisions, not outcomes. The report also measures plan fidelity
 (how often you stated a plan, your results split by stated reason, and
 whether exits landed inside the exit plan — a target percent, a
 stop percent, and a trailing-stop percent) — printed, never
-scored. The plan itself is live, though: while the desk is open it
+scored. The plan itself is live, though: while the desk tab is open it
 executes (see "Plans that execute" below). A reason is welcome — one tap on a chip, or a sentence of your
 own — but it is never required, and no flag ever depends on it.
 
@@ -321,11 +321,13 @@ This entry was built entirely during the hackathon window (from 1 Dec):
   Greed meter.
 - The **first-visit sample preload**: a graded sample history loaded
   for new visitors, badged as a sample, one tap back to their own desk.
-- The **token view**: click any token for a real chart — CoinGecko's
-  own hourly closes, upgraded to GeckoTerminal pool candles
+- The **token view**: click any screener row or open position for a
+  real chart — CoinGecko's own hourly closes, upgraded to
+  GeckoTerminal pool candles
   (24H / 7D) when that feed answers, labelled either way and never
   dressed up as candles — with your own
-  buys and sells marked on it, the full stats grid, and a
+  buys and sells marked on it, the full stats grid, and — for the
+  Solana tokens the desk tracks — a
   due-diligence panel: RugCheck band and named risks, LP lock,
   mint/freeze authority, the insider-network read, and holder facts
   (total holders, top-1 / top-10 concentration, the creator wallet).
@@ -348,11 +350,11 @@ This entry was built entirely during the hackathon window (from 1 Dec):
 
 ## Testing
 
-**938 checks, all passing**, in six zero-dependency suites:
+**952 checks, all passing**, in six zero-dependency suites:
 
 | Suite | Checks | Run |
 | --- | --- | --- |
-| Desk end-to-end | 542 | `npm test` |
+| Desk end-to-end | 556 | `npm test` |
 | Mirror (API + service) | 87 | `npm run test:mirror` |
 | Mirror engine | 146 | `node test/mirror-engine.test.js` |
 | Mirror proof receipts | 30 | `npm run test:proof` |
