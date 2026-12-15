@@ -10,7 +10,9 @@
  * TE-7 flags: flags.js (paper engine's own texts).
  * TE-8 patterns + report stats via the paper engine's pure functions, and
  *   the cost column (§8): per-lot pro-rata slices, flagged vs clean,
- *   still-open list, "before fees". Never scored.
+ *   still-open list, "before fees". The report also carries the wallet's
+ *   Habit Score grade (WQ-10 reversed, Eric 2026-12-15): the desk's own
+ *   scoreFor over the wallet's opens — see reportFor's grade block.
  */
 const D = require('./decimal');
 const pe = require('./paperEngine');
@@ -145,7 +147,9 @@ function analyse(swaps, config = {}) {
 /** §7 report statistics — the paper desk's own habitReport over Mirror entries. */
 function reportFor(entries, realized, cfg, opens) {
   const mirrorState = { log: entries, realized: D.toNumber(realized), positions: [], cash: 0, lastCloseByCoin: {}, lastClose: null, lastFullCloseByCoin: {} };
-  // WQ-10 off: the score function is replaced for this call, so no score is ever computed.
+  // WQ-10 reversed (Eric, 2026-12-15): the real scoreFor runs for the
+  // Mirror too — the wallet is graded with the desk's own Habit Score.
+  // The off branch remains only so tests can still pin the old shape.
   const opts = cfg.MIRROR_SHOW_SCORE ? {} : { scoreFor: () => null };
   const { r, tiltCloseTs, flagTypeOf } = pe.withState(mirrorState, (g) => {
     const tilt = g('tiltPattern')(entries);
@@ -161,12 +165,13 @@ function reportFor(entries, realized, cfg, opens) {
     }
   }
   const flagsByType = r.flagsByType.map((f) => ({ type: f.type, count: f.count, receipts: receipts.get(f.type) || [] }));
-  // Good-habit credits — recognition only, never scored (WQ-10): the
-  // paper engine's own credit detections over the same entries, grouped
-  // by type with receipts like the flags above. No points are attached:
-  // on the paper desk credits move the Habit Score; here they are only
-  // named. The plan credits never fire — wallet trades carry no plan —
-  // and the two that can run (steady sizing, walked away) run as-is.
+  // Good-habit credits with receipts: the paper engine's own credit
+  // detections over the same entries, grouped by type with receipts
+  // like the flags above. This list carries no points — it is the
+  // evidence view. The points themselves are priced by scoreFor inside
+  // the grade (same caps, same tilt rule as the desk). The plan credits
+  // never fire — wallet trades carry no plan — and the two that can run
+  // (steady sizing, walked away) run as-is.
   const creditReceipts = new Map();
   for (const inst of pe.get('creditsFor')(entries)) {
     const e = inst.entry;
@@ -182,9 +187,10 @@ function reportFor(entries, realized, cfg, opens) {
   // Career patterns (Phase 1 parity with the desk): the four patterns
   // over the part of the window OLDER than the most recent 20 swaps'
   // opens, priced at half their band price, rounded down — the same
-  // half-weight rule the desk's career layer uses. Labelled for what it
-  // is: the Mirror shows no score (WQ-10), so these are reported, never
-  // deducted. Silent when the window holds 20 or fewer opens.
+  // half-weight rule the desk's career layer uses. These sentences are
+  // the display view; the grade's careerDeductions carry the same
+  // patterns as deducted lines, priced by scoreFor itself. Silent when
+  // the window holds 20 or fewer opens.
   let careerPatterns = [];
   const openTsList = entries.filter((e) => e.type === 'open').map((e) => e.ts);
   if (openTsList.length > 20) {
@@ -206,6 +212,55 @@ function reportFor(entries, realized, cfg, opens) {
       return out;
     });
   }
+  // The grade (WQ-10 reversed, Eric 2026-12-15): the wallet's Habit
+  // Score, computed by the desk's own scoreFor inside habitReport over
+  // the wallet's opens in this window — same flag pricing, same credits
+  // with the same caps and tilt rule, same 20-open window and half-price
+  // career layer. The grade is shown WITH its evidence and the opens
+  // count it rests on. Below the full 20-open window the number is the
+  // engine's real number for the opens there are, labelled provisional.
+  // Below scoreFor's own 3-open silence gate (1–2 opens) the gate is a
+  // display policy, not a price: the same scoreFor computes the number
+  // over those entries and it is shown, provisional, with its count.
+  // Zero opens: no grade at all — the "no trades" read stands.
+  const totalOpens = entries.filter((e) => e.type === 'open').length;
+  let grade = null;
+  if (cfg.MIRROR_SHOW_SCORE && totalOpens > 0) {
+    let score = r.score;
+    let provisional = false;
+    if (score) {
+      provisional = score.windowOpens < 20; // SCORE_WINDOW_OPENS in app.js
+    } else if (totalOpens < 3) { // SCORE_MIN_TRADES in app.js
+      score = pe.withState(mirrorState, (g) => {
+        const windowOpens = entries.filter((e) => e.type === 'open').slice(-20);
+        const s = g('scoreFor')(g('sliceEntries')(windowOpens), 3);
+        if (s) s.windowOpens = windowOpens.length;
+        return s;
+      });
+      provisional = true;
+    }
+    if (score) {
+      grade = {
+        value: score.value,
+        provisional,
+        opens: totalOpens,
+        windowOpens: score.windowOpens,
+        deductions: score.deductions,
+        careerDeductions: score.careerDeductions || [],
+        careerPoints: score.careerPoints || 0,
+        // Credit lines ship as type/count/points only: scoreFor's
+        // per-credit evidence is a human sentence with "$" amounts in
+        // it, and the wire contract (§11.4) keeps numbers raw — the
+        // evidence itself is already on the report as the credits
+        // receipts list above.
+        credits: score.credits.map((c) => ({ type: c.type, count: c.count, points: c.points })),
+        creditPoints: score.creditPoints,
+        deductionPoints: score.deductionPoints,
+        uvu: r.uvu || null,
+        label: FEES_LABEL,
+      };
+    }
+  }
   const out = {
     label: 'wallet',
     trades: r.trades,
@@ -224,13 +279,15 @@ function reportFor(entries, realized, cfg, opens) {
     exitStyle: r.exitStyle,
     patterns: { disposition: r.disposition, tilt: r.tilt, martingale: r.martingale, pace: r.pace, tiltCloseTs },
     careerPatterns,
+    grade,
     notRun: [
       { stat: 'Turnover', reason: 'a wallet has no starting paper account' },
       { stat: 'Plan fidelity (reasons, exit plans, trade mix, reason split)', reason: 'wallet trades carry no typed reason or exit plan' },
-      { stat: 'Habit score, deductions, You vs You', reason: 'not shown (WQ-10 off)' },
     ],
   };
-  if (cfg.MIRROR_SHOW_SCORE) { out.score = r.score; out.uvu = r.uvu; }
+  // The raw desk score object is NOT attached: the grade above is the
+  // wire shape (raw numbers only, §11.4 contract). It is built from
+  // r.score/r.uvu, so nothing the desk computed is lost.
   return out;
 }
 

@@ -22,7 +22,7 @@ None of the tests use the network or the key. The live data is frozen in `test/f
 | CHALLENGE_TTL / PROOF_TTL | 300 s / 86400 s | spec v1.1 |
 | REFRESH_MODE / CACHE_SECONDS | manual / 300 | spec v1.1 |
 | COST_BASIS / PREWINDOW / FEES | paper-desk / skip / none | WQ-02, WQ-03, WQ-06 |
-| SHOW_SCORE | false | WQ-10 |
+| SHOW_SCORE | true | WQ-10, reversed by Eric 2026-12-15: the Mirror grades the wallet (report.grade) |
 | REQUEST_TIMEOUT_MS / RETRY_LIMIT | 15000 / 0 | Engineer's choice. Measured latency was 553–1388 ms; no retry, because retries spend shared credits. |
 
 ### Cash-like mints: official sources only

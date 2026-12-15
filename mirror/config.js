@@ -54,7 +54,7 @@ const OPEN = Object.freeze({
   MIRROR_SKIP_CASHLIKE: true,           // WQ-16 default-off = skip + count
   MIRROR_EXCLUDE_ANOMALOUS: true,       // WQ-18 default-off = exclude + count
   MIRROR_TIE_BREAK: 'none',             // WQ-17 default-off = no added tie-break
-  MIRROR_SHOW_SCORE: false,             // WQ-10 default-off: no Mirror Habit Score number
+  MIRROR_SHOW_SCORE: true,              // WQ-10 REVERSED (Eric, 2026-12-15): the Mirror grades the wallet — the same Habit Score as the paper desk, over the wallet's opens in the window; the grade is the competition qualifier
   MIRROR_CACHE_FAILED: false,           // WQ-24 default (a); when on, caches PAGE_FAILED PARTIAL only — never a no-row error (§11.17 V-1)
   MIRROR_COST_COLUMNS: 'base',          // WQ-11 extras off: flagged vs clean sums + still-open list only
 });

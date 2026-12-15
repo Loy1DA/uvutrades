@@ -191,7 +191,20 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
       ['trades', 'closed', 'wins', 'losses', 'flats', 'payoffRatio', 'flagsTotal', 'cleanTrades', 'cleanStreak', 'bestStreak'].every((k) => JSON.stringify(pr[k]) === JSON.stringify(mr[k]))
       && JSON.stringify(pr.flagsByType) === JSON.stringify(mr.flagsByType.map((f) => ({ type: f.type, count: f.count }))) && JSON.stringify(pr.flipFlops) === JSON.stringify(mr.flipFlops)
       && (mr.patterns.tilt === null ? pr.tilt === null : pr.tilt === mr.patterns.tilt.replace('{time}', new Date(mr.patterns.tiltCloseTs).toLocaleString())) && pr.martingale === mr.patterns.martingale && pr.disposition === mr.patterns.disposition && pr.pace === mr.patterns.pace);
-    check('parity: with the score switch on (test only), Mirror\'s score equals the paper score', JSON.stringify(pr.score) === JSON.stringify(mr.score));
+    check('parity: the Mirror grade\'s priced content equals the paper score (value, deductions, credits, career layer)', JSON.stringify({
+      value: mr.grade.value, deductions: mr.grade.deductions, creditPoints: mr.grade.creditPoints, deductionPoints: mr.grade.deductionPoints,
+      careerPoints: mr.grade.careerPoints, career: mr.grade.careerDeductions.map((d) => ({ type: d.type, count: d.count, points: d.points })),
+      credits: mr.grade.credits,
+    }) === JSON.stringify({
+      value: pr.score.value, deductions: pr.score.deductions, creditPoints: pr.score.creditPoints, deductionPoints: pr.score.deductionPoints,
+      careerPoints: pr.score.careerPoints, career: pr.score.careerDeductions.map((d) => ({ type: d.type, count: d.count, points: d.points })),
+      credits: pr.score.credits.map((c) => ({ type: c.type, count: c.count, points: c.points })),
+    }));
+    check('grade (known-habits sequence): the Mirror grade is the paper Habit Score — same value, same deduction lines, same credit lines — provisional on its 7 opens',
+      mr.grade && mr.grade.value === pr.score.value && mr.grade.opens === 7 && mr.grade.windowOpens === 7 && mr.grade.provisional === true &&
+      JSON.stringify(mr.grade.deductions) === JSON.stringify(pr.score.deductions) &&
+      JSON.stringify(mr.grade.credits.map((c) => ({ type: c.type, count: c.count, points: c.points }))) === JSON.stringify(pr.score.credits.map((c) => ({ type: c.type, count: c.count, points: c.points }))) &&
+      mr.grade.deductionPoints === pr.score.deductionPoints && mr.grade.creditPoints === pr.score.creditPoints);
     check('paper desk untouched: its state still holds only paper trades after Mirror ran', paper.log().length === paperLog.length);
   }
 
@@ -201,18 +214,34 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     const g = analyse(normalise(GOLDEN.data).swaps);
     const r = g.report;
     check('report (golden): 11 opens, 4 closes, 2 W / 2 L, no flags, 11 clean — re-baselined for Phase 1: the wallet\'s one pre-bands flag was a Sizing up after a win at 1.008x the winning close, under the bands\' 1.1x floor, so it no longer fires', r.trades === 11 && r.closed === 4 && r.wins === 2 && r.losses === 2 && r.flagsTotal === 0 && r.flagsByType.length === 0 && r.cleanTrades === 11);
-    check('report: labelled "wallet"; realized labelled "before fees"; not-run stats listed with reasons', r.label === 'wallet' && r.realized.label === 'before fees' && r.notRun.length === 3);
-    check('credits: the golden wallet earns recognition — Steady sizing ×2 with raw-number receipts, no points, no score',
+    check('report: labelled "wallet"; realized labelled "before fees"; not-run stats listed with reasons (2 since the grade shipped)', r.label === 'wallet' && r.realized.label === 'before fees' && r.notRun.length === 2);
+    check('credits: the golden wallet earns recognition — Steady sizing ×2 with raw-number receipts, no points on the evidence list',
       Array.isArray(r.credits) && r.credits.length === 1 && r.credits[0].type === 'Steady sizing' && r.credits[0].count === 2 &&
       r.credits[0].receipts.every((x) => typeof x.sizeUsd === 'number' && typeof x.typicalUsd === 'number' && x.side === 'buy') &&
       !JSON.stringify(r.credits).includes('points'));
-    check('WQ-10: no score, deductions or You vs You anywhere in the Mirror output', !('score' in r) && !('uvu' in r) && !/"score"|"deductions"|"uvu"/i.test(JSON.stringify({ ...g, report: { ...r, notRun: [] } })));
+    check('grade (golden, WQ-10 reversed): the wallet is graded 96 — tilt window −6, Steady sizing +2 — provisional on 11 opens, You vs You attached',
+      r.grade && r.grade.value === 96 && r.grade.provisional === true && r.grade.opens === 11 && r.grade.windowOpens === 11 &&
+      r.grade.deductionPoints === 6 && r.grade.creditPoints === 2 &&
+      JSON.stringify(r.grade.deductions) === JSON.stringify([{ type: 'Tilt window', count: 1, points: 6 }]) &&
+      r.grade.credits.length === 1 && r.grade.credits[0].type === 'Steady sizing' && r.grade.credits[0].points === 2 &&
+      r.grade.uvu && r.grade.uvu.recent === 95 && r.grade.uvu.prior === 100 && r.grade.label === 'before fees');
+    check('grade evidence: the deduction lines are exactly the flags/patterns the engine computed over the window entries',
+      (() => {
+        const res = pe.withState({ log: g.entries, realized: 0, positions: [], cash: 0, lastCloseByCoin: {}, lastClose: null, lastFullCloseByCoin: {} }, (gg) => {
+          const opensE = g.entries.filter((e) => e.type === 'open');
+          const s = gg('scoreFor')(gg('sliceEntries')(opensE), opensE.length);
+          return JSON.stringify({ value: s.value, deductions: s.deductions, credits: s.credits.map((c) => ({ type: c.type, count: c.count, points: c.points })), creditPoints: s.creditPoints, deductionPoints: s.deductionPoints });
+        });
+        return res === JSON.stringify({ value: r.grade.value, deductions: r.grade.deductions, credits: r.grade.credits, creditPoints: r.grade.creditPoints, deductionPoints: r.grade.deductionPoints });
+      })());
+    check('grade: an empty wallet gets no grade at all (the "no trades" read stands)', analyse([]).report.grade === null && analyse([]).report.trades === 0);
     // Realized P&L (Eric, 2026-12-12): shown beside the habit costs as
     // context, never scored. The figure counts closes paired with buys
     // inside the window only — the same pairing the cost math lives by.
     const swap = (id, ts, side, qty, usd, priceUsd) => ({ id, ts, side, mint: 'Mint1111111111111111111111111111111111111111', mintShort: 'Mint…1111', qty, usd, priceUsd });
     const win = analyse([swap('b1', 1000, 'buy', '10', '1000', '100'), swap('s1', 2000, 'sell', '10', '1200', '120')]);
     check('pnl: a known window — buy 10 @ 100, sell 10 @ 120 → realized P&L is exactly 200, labelled "before fees"', win.report.realized.usd === '200' && win.report.closed === 1 && win.report.realized.label === 'before fees');
+    check('grade: a one-open wallet still gets its number — 100, provisional, resting on the 1 open it has (never a grade on zero opens)', win.report.grade && win.report.grade.value === 100 && win.report.grade.provisional === true && win.report.grade.opens === 1 && win.report.grade.windowOpens === 1 && win.report.grade.deductions.length === 0);
     const orphan = analyse([swap('s0', 500, 'sell', '10', '1200', '120'), swap('b1', 1000, 'buy', '10', '1000', '100'), swap('s1', 2000, 'sell', '10', '1200', '120')]);
     check('pnl: a sell whose buy predates the window is excluded from the figure (no cost basis in the data); the paired close still counts in full', orphan.report.realized.usd === '200' && orphan.skipped.sellsNoBuy === 1 && orphan.report.closed === 1);
     const loss = analyse([swap('b1', 1000, 'buy', '10', '1000', '100'), swap('s1', 2000, 'sell', '10', '800', '80')]);
@@ -220,9 +249,8 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     check('pnl (golden): the golden wallet\'s realized P&L is the exact figure the engine computes for its window (2 W / 2 L closes, all paired in-window)', r.realized.usd === '3.44453049322309287774971502517202676231881486114210124034732835972011267424');
     let called = 0;
     const realScoreFor = pe.get('scoreFor');
-    pe.withState({ log: [] }, () => {}, { scoreFor: (...a) => { called += 1; return realScoreFor(...a); } });
-    analyse(normalise(GOLDEN.data).swaps);
-    check('WQ-10: the score function is never invoked for Mirror (spy)', called === 0);
+    pe.withState({ log: [] }, () => { analyse(normalise(GOLDEN.data).swaps); }, { scoreFor: (...a) => { called += 1; return realScoreFor(...a); } });
+    check('grade (WQ-10 reversed): the desk score function itself prices the Mirror grade (spy sees it run)', called > 0);
     check('report: the four patterns run as-is on wallet entries (tilt fires on the golden sample)', /tilt window — 7 trades/.test(r.patterns.tilt) && r.patterns.disposition === null);
     const cc = g.costColumn;
     check('cost: rows for the 5 running habits + Any flag, plus Clean; every row "before fees"; never scored', cc.rows.length === 6 && [...cc.rows, cc.clean].every((x) => x.label === 'before fees') && cc.scored === false);
@@ -230,7 +258,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     const live = normalise(LIVE.wallets.w1).swaps;
     const on = analyse(live, { MIRROR_SHOW_SCORE: true });
     const off = analyse(live, { MIRROR_SHOW_SCORE: true, MIRROR_COST_COLUMNS: 'off' });
-    check('TE-8: cost-column on/off leaves score and deductions byte-identical', JSON.stringify(on.report.score) === JSON.stringify(off.report.score) && on.report.score && off.costColumn === null);
+    check('TE-8: cost-column on/off leaves the grade and its deductions byte-identical', JSON.stringify(on.report.grade) === JSON.stringify(off.report.grade) && on.report.grade && off.costColumn === null);
     check('TE-8: cost-column on/off leaves entries, flags and report byte-identical', JSON.stringify(on.entries) === JSON.stringify(off.entries) && JSON.stringify(on.report) === JSON.stringify(off.report));
     let feeThrew = false; try { analyse(live, { MIRROR_FEES_MODE: 'rpc' }); } catch (_) { feeThrew = true; }
     check('WQ-06 a: any fees mode other than "none" is refused (not available), never silently applied', feeThrew);
@@ -478,10 +506,14 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     need('entries oldest first', a.entries.every((e, i) => i === 0 || a.entries[i - 1].ts <= e.ts));
     need('openLots', a.openLots.every((l) => typeof l.mint === 'string' && typeof l.swapId === 'string' && isInt(l.ts) && typeof l.qty === 'string' && Object.keys(l).length === 4));
     const r = a.report;
-    need('report keys', Object.keys(r).sort().join() === 'bestStreak,careerPatterns,cleanStreak,cleanTrades,closed,credits,exitStyle,flagsByType,flagsTotal,flats,flipFlops,label,losses,notRun,patterns,payoffRatio,realized,trades,winRate,wins');
-    need('careerPatterns shape (Phase 1: patterns over the pre-20-swap scope, half band price, reported never scored)',
+    need('report keys', Object.keys(r).sort().join() === 'bestStreak,careerPatterns,cleanStreak,cleanTrades,closed,credits,exitStyle,flagsByType,flagsTotal,flats,flipFlops,grade,label,losses,notRun,patterns,payoffRatio,realized,trades,winRate,wins');
+    need('grade shape (WQ-10 reversed): value, provisional flag, opens counts, evidence lines, uvu, fees label', r.grade === null || (Object.keys(r.grade).sort().join() === 'careerDeductions,careerPoints,creditPoints,credits,deductionPoints,deductions,label,opens,provisional,uvu,value,windowOpens'
+      && Number.isInteger(r.grade.value) && r.grade.value >= 0 && r.grade.value <= 100 && typeof r.grade.provisional === 'boolean' && r.grade.label === 'before fees'
+      && r.grade.deductions.every((d) => typeof d.type === 'string' && Number.isInteger(d.count) && Number.isInteger(d.points))
+      && r.grade.credits.every((c) => Object.keys(c).sort().join() === 'count,points,type' && Number.isInteger(c.count) && Number.isInteger(c.points))));
+    need('careerPatterns shape (Phase 1: patterns over the pre-20-swap scope, half band price; the grade deducts its own career layer)',
       Array.isArray(r.careerPatterns) && r.careerPatterns.every((c) => Object.keys(c).sort().join() === 'points,sentence,type' && isInt(c.points) && c.points >= 0 && typeof c.sentence === 'string'));
-    need('credits: recognition only — type/count/receipts, count = receipts.length, real swapIds, no points anywhere',
+    need('credits evidence list — type/count/receipts, count = receipts.length, real swapIds, no points on the evidence list (points live in the grade)',
       Array.isArray(r.credits) && r.credits.every((c) => Object.keys(c).sort().join() === 'count,receipts,type' && c.count > 0 && c.count === c.receipts.length
         && c.receipts.every((x) => typeof x.swapId === 'string' && isInt(x.ts) && ['buy', 'sell'].includes(x.side) && a.entries.some((e) => e.swapId === x.swapId))
         && !('points' in c) && c.receipts.every((x) => !('points' in x))));
@@ -495,7 +527,7 @@ const cents = (x) => Math.round(Number(x) * 100) / 100;
     need('notRun', r.notRun.every((n) => typeof n.stat === 'string' && typeof n.reason === 'string'));
     need('flagsByType only >0, count = receipts.length, receipts open-side with real swapIds', r.flagsByType.every((f) => f.count > 0 && f.count === f.receipts.length && Object.keys(f).sort().join() === 'count,receipts,type'
       && f.receipts.every((x) => Object.keys(x).sort().join() === 'flag,mint,mintShort,side,swapId,ts,usd' && x.side === 'buy' && typeof x.usd === 'string' && isInt(x.ts) && a.entries.some((e) => e.swapId === x.swapId && e.type === 'open'))));
-    need('no score', !('score' in r) && !('uvu' in r));
+    need('grade present iff the wallet has opens (WQ-10 reversed)', (r.grade !== null) === (r.trades > 0) && (r.grade === null || r.grade.opens === r.trades));
     const c = a.costColumn;
     need('costColumn', Object.keys(c).sort().join() === 'clean,label,rows,scored,stillOpen,trades' && c.scored === false && c.label === 'before fees' && c.rows.length === 6 && c.rows[5].habit === 'Any flag'
       && c.rows.map((x) => x.habit).slice(0, 5).join() === m.coverage.run.join()
