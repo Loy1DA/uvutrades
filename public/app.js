@@ -33,6 +33,8 @@ const defaultState = () => ({
   lastFullCloseByCoin: {}, // coinId -> {ts, pnl} of the most recent FULL exit — rapid re-entry arms only when you actually left
   lastClose: null,     // {ts, pnl, sizeUsd} of the most recent close overall (entry size)
   lastTradeAt: 0,
+  watchlist: [],       // coin ids the trader starred in the screener (block 5)
+  priceAlerts: [],     // one-shot in-page alerts {id, coinId, symbol, name, target, dir} (block 5)
 });
 
 // What load() found in storage for the active account (fix 43). A
@@ -756,6 +758,7 @@ async function loadMarkets() {
   renderPositions();
   refreshHeldPrices();
   runPlanExecutions(); // stated plans execute on the prices this poll landed — before the breach judge reads the episode
+  runPriceAlerts(); // one-shot alerts fire on the same fresh prices
   refreshStopBreaches(); // hourly-candle stop judgments (server-cached; silent without data)
   loadRisk(); // RugCheck badges for the rows on screen (server-cached an hour)
 }
@@ -1089,6 +1092,7 @@ function renderTokenPanel() {
   if (priceLine) priceLine.textContent = `${fmtPrice(coin.current_price)} · ${fmtPct(coin.price_change_percentage_24h)} in 24h`;
   renderTokenStats(coin);
   renderTokenDiligence(coin);
+  renderTmAlerts(coin);
   renderTokenChart();
 }
 
@@ -1134,6 +1138,23 @@ if (tokenBuyBtn) {
     const id = tokenModalCoinId;
     closeTokenModal();
     if (id) openTradeModal(id);
+  });
+}
+const tmAlertSetBtn = document.getElementById('tm-alert-set');
+if (tmAlertSetBtn) {
+  tmAlertSetBtn.addEventListener('click', () => {
+    const coin = markets.find((c) => c.id === tokenModalCoinId);
+    const input = document.getElementById('tm-alert-price');
+    const box = document.getElementById('tm-alerts');
+    if (!coin || !input) return;
+    const target = Number(String(input.value).replace(/[$,]/g, '').trim());
+    if (!(target > 0) || !Number.isFinite(target)) {
+      if (box) box.innerHTML = '<p class="small neg">Enter a price above zero — e.g. 2.50.</p>';
+      return;
+    }
+    setPriceAlert(coin, target);
+    input.value = '';
+    renderTmAlerts(coin);
   });
 }
 for (const [btnId, tf] of [['tf-24h', '24h'], ['tf-7d', '7d']]) {
@@ -1305,6 +1326,23 @@ function solanaOnlyChecked() {
   const t = document.getElementById('solana-toggle');
   return Boolean(t && t.checked);
 }
+// Watchlist (gap audit Tier 0, block 5): the trader's own starred
+// tokens, kept in the account state. The helpers tolerate a damaged
+// or older save where the fields are missing or the wrong shape.
+const watchlistIds = () => (Array.isArray(state.watchlist) ? state.watchlist : []);
+const pendingAlerts = () => (Array.isArray(state.priceAlerts) ? state.priceAlerts : []);
+function watchOnlyChecked() {
+  const t = document.getElementById('watch-toggle');
+  return Boolean(t && t.checked);
+}
+function toggleWatch(coinId) {
+  const list = watchlistIds();
+  state.watchlist = list.includes(coinId)
+    ? list.filter((id) => id !== coinId)
+    : [...list, coinId];
+  save('watch');
+  renderScreener();
+}
 function visibleMarkets() {
   const q = searchQuery();
   let list = q
@@ -1317,6 +1355,7 @@ function visibleMarkets() {
   // row (the desk's tracked Solana set — the CoinGecko payload itself
   // carries no ecosystem field). Unmarked rows are not Solana rows.
   if (solanaOnlyChecked()) list = list.filter((c) => c.solana_ecosystem === true);
+  if (watchOnlyChecked()) list = list.filter((c) => watchlistIds().includes(c.id));
   if (screenerSort === 'gainers') list.sort((a, b) => (b.price_change_percentage_24h ?? -Infinity) - (a.price_change_percentage_24h ?? -Infinity));
   else if (screenerSort === 'losers') list.sort((a, b) => (a.price_change_percentage_24h ?? Infinity) - (b.price_change_percentage_24h ?? Infinity));
   return list;
@@ -1328,7 +1367,7 @@ function renderSearchCount(visibleCount) {
   // The count speaks whenever the table is a filtered view of the
   // loaded list — a search, the Solana filter, or both — and always
   // counts the rows the current filters actually leave.
-  el.textContent = markets.length && (searchQuery() || solanaOnlyChecked())
+  el.textContent = markets.length && (searchQuery() || solanaOnlyChecked() || watchOnlyChecked())
     ? `${visibleCount} of ${markets.length} tokens`
     : '';
 }
@@ -1405,7 +1444,9 @@ function renderScreener() {
   if (!visible.length) {
     body.innerHTML = searchQuery()
       ? '<tr><td colspan="10" class="muted">No tokens match your search. Clear the search to see the full list.</td></tr>'
-      : '<tr><td colspan="10" class="muted">No Solana-ecosystem tokens in the loaded list right now. Untick the filter to see the full list.</td></tr>';
+      : watchOnlyChecked()
+        ? '<tr><td colspan="10" class="muted">You are not watching any tokens yet. Star a token (☆ on its row) and it will live here.</td></tr>'
+        : '<tr><td colspan="10" class="muted">No Solana-ecosystem tokens in the loaded list right now. Untick the filter to see the full list.</td></tr>';
     renderScreenerMore(0);
     return;
   }
@@ -1413,7 +1454,7 @@ function renderScreener() {
   body.innerHTML = shown.map((c, i) => `
     <tr>
       <td>${screenerSort === 'cap' ? (c.market_cap_rank ?? '—') : i + 1}</td>
-      <td><button type="button" class="token-link" data-token="${esc(c.id)}" title="Open the token view — chart, stats, due diligence"><strong>${esc(c.name)}</strong></button> <span class="muted">${esc((c.symbol || '').toUpperCase())}</span></td>
+      <td><button type="button" class="watch-btn" data-watch="${esc(c.id)}" aria-pressed="${watchlistIds().includes(c.id)}" title="${watchlistIds().includes(c.id) ? 'Stop watching this token' : 'Watch this token'}">${watchlistIds().includes(c.id) ? '★' : '☆'}</button><button type="button" class="token-link" data-token="${esc(c.id)}" title="Open the token view — chart, stats, due diligence"><strong>${esc(c.name)}</strong></button> <span class="muted">${esc((c.symbol || '').toUpperCase())}</span></td>
       <td>${fmtPrice(c.current_price)}</td>
       <td class="${(c.price_change_percentage_24h ?? 0) >= 0 ? 'pos' : 'neg'}">${fmtPct(c.price_change_percentage_24h)}</td>
       <td>${fmtBig(c.total_volume)}</td>
@@ -1429,6 +1470,8 @@ function renderScreener() {
     btn.addEventListener('click', () => openTradeModal(btn.dataset.trade)));
   body.querySelectorAll('[data-token]').forEach((btn) =>
     btn.addEventListener('click', () => openTokenModal(btn.dataset.token)));
+  body.querySelectorAll('[data-watch]').forEach((btn) =>
+    btn.addEventListener('click', () => toggleWatch(btn.dataset.watch)));
   renderScreenerMore(visible.length);
 }
 
@@ -2460,6 +2503,76 @@ function runPlanExecutions(now = Date.now()) {
   return hits;
 }
 
+// ---------------- price alerts (gap audit Tier 0, block 5) --------
+// One-shot and in-page only: an alert fires when a FRESH polled
+// price crosses its level, posts a notice over the screener, and is
+// spent. Placeholder prices and the scripted sample never fire one —
+// the same honesty rules as plan execution. Nothing leaves the page:
+// no push, no email, no account.
+let alertNotices = [];
+
+function renderAlertBanner() {
+  const el = document.getElementById('alert-banner');
+  if (!el) return;
+  if (!alertNotices.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  el.innerHTML = '<strong>Price alert:</strong><br>' + alertNotices.map(esc).join('<br>') +
+    '<br><span class="muted small">Tap to dismiss.</span>';
+  el.classList.remove('hidden');
+}
+const alertBannerEl = document.getElementById('alert-banner');
+if (alertBannerEl) {
+  alertBannerEl.addEventListener('click', () => { alertNotices = []; renderAlertBanner(); });
+}
+
+function setPriceAlert(coin, target) {
+  if (!coin || !(target > 0) || coin.current_price == null) return null;
+  const alert = {
+    id: 'al_' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36),
+    coinId: coin.id, symbol: coin.symbol, name: coin.name,
+    target, dir: target >= coin.current_price ? 'above' : 'below',
+  };
+  state.priceAlerts = [...pendingAlerts(), alert];
+  save('watch');
+  return alert;
+}
+
+function removePriceAlert(id) {
+  state.priceAlerts = pendingAlerts().filter((a) => a.id !== id);
+  save('watch');
+}
+
+function runPriceAlerts() {
+  if (state.sample || marketsStubbed) return [];
+  const fired = [];
+  const keep = [];
+  for (const a of pendingAlerts()) {
+    const { price, fresh } = priceOf(a.coinId);
+    if (fresh && price != null && ((a.dir === 'above' && price >= a.target) || (a.dir === 'below' && price <= a.target))) {
+      fired.push({ alert: a, price });
+    } else keep.push(a);
+  }
+  if (fired.length) {
+    state.priceAlerts = keep;
+    save('watch');
+    alertNotices = fired.map(({ alert: a, price }) =>
+      `${a.name} crossed ${a.dir} your ${fmtPrice(a.target)} alert — now ${fmtPrice(price)}.`);
+    renderAlertBanner();
+  }
+  return fired;
+}
+
+/** The token view's alert list for one coin, with remove buttons. */
+function renderTmAlerts(coin) {
+  const box = document.getElementById('tm-alerts');
+  if (!box || !coin) return;
+  const mine = pendingAlerts().filter((a) => a.coinId === coin.id);
+  box.innerHTML = mine.length
+    ? mine.map((a) => `<p class="small">Alert set: ${esc(a.name)} ${a.dir} ${fmtPrice(a.target)} <button type="button" class="btn btn-ghost btn-small" data-alert-remove="${esc(a.id)}">Remove</button></p>`).join('')
+    : '<p class="muted small">No alert set on this token.</p>';
+  box.querySelectorAll('[data-alert-remove]').forEach((btn) =>
+    btn.addEventListener('click', () => { removePriceAlert(btn.dataset.alertRemove); renderTmAlerts(coin); }));
+}
+
 function habitReport() {
   const opens = state.log.filter((e) => e.type === 'open');
   const closes = state.log.filter((e) => e.type === 'close');
@@ -3446,6 +3559,7 @@ if (screenerMoreBtn) screenerMoreBtn.addEventListener('click', showMoreScreener)
 // The ecosystem toggle is a pure view filter over the loaded list —
 // flipping it re-renders, it never refetches (see visibleMarkets).
 document.getElementById('solana-toggle').addEventListener('change', renderScreener);
+document.getElementById('watch-toggle').addEventListener('change', renderScreener);
 for (const [viewId, sort] of [['view-cap', 'cap'], ['view-gainers', 'gainers'], ['view-losers', 'losers']]) {
   const viewBtn = document.getElementById(viewId);
   if (!viewBtn) continue;
@@ -4450,6 +4564,8 @@ try {
 } catch { /* storage unavailable — boot as guest */ }
 preloadSampleForFirstVisit();
 reconcileDeskBackup();
+renderPlanExecBanner(); // banners render their (empty) state at boot
+renderAlertBanner();
 loadMarkets();
 loadCooking();
 loadSolana();

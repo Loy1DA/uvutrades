@@ -185,12 +185,17 @@
             <input type="checkbox" id="solana-toggle">
             Tracked Solana tokens
           </label>
+          <label class="toggle">
+            <input type="checkbox" id="watch-toggle">
+            Watching only
+          </label>
           <button id="refresh-btn" class="btn btn-ghost">Refresh prices</button>
           <span class="muted small">auto-refreshes every 60s</span>
         </div>
       </div>
       <p id="data-source" class="source-line">Loading market data…</p>
       <p id="search-count" class="muted small"></p>
+      <div id="alert-banner" class="banner banner-flag hidden"></div>
       <div id="search-results" class="search-results hidden"></div>
       <div class="table-wrap">
         <table id="screener-table">
@@ -426,6 +431,15 @@
     <p id="token-chart-note" class="muted small"></p>
     <div id="token-stats" class="token-stats"></div>
     <div id="token-diligence" class="token-diligence"></div>
+    <h4 class="token-subhead">Price alert</h4>
+    <div id="tm-alerts"></div>
+    <div style="display:flex;gap:.6rem;align-items:end">
+      <label style="flex:1;min-width:0">Alert me at ($)
+        <input id="tm-alert-price" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 2.50">
+      </label>
+      <button id="tm-alert-set" type="button" class="btn btn-ghost">Set alert</button>
+    </div>
+    <p class="muted small">One-shot and in-page only: while this desk is open, a fresh price crossing your level posts a notice over the screener, and the alert is spent. Nothing is sent anywhere.</p>
     <div class="modal-actions">
       <button type="button" id="token-buy" class="btn btn-primary">Paper buy</button>
     </div>

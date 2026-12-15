@@ -336,3 +336,6 @@ footer { border-top: 1px solid var(--line); padding: 1rem 1.5rem 2rem; color: va
 .token-stats .tstat .label { display: block; color: var(--muted); font-size: .78rem; }
 .token-diligence h4 { margin: .9rem 0 .3rem; }
 .token-diligence p { margin: .28rem 0; }
+.token-subhead { margin: .9rem 0 .3rem; }
+.watch-btn { background: none; border: none; cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 .3rem 0 0; color: var(--muted, #8a8378); vertical-align: baseline; }
+.watch-btn[aria-pressed="true"] { color: #f5b301; }

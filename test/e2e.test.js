@@ -2761,6 +2761,55 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     check('executor: the scripted sample never executes', runX2('runPlanExecutions().length') === 0);
   }
 
+  // ---- watchlist + price alerts (gap audit Tier 0, block 5) ----
+  {
+    const tW = buildContext();
+    const gW = tW.getEl, runW = tW.run;
+    let wPrice = 100;
+    let wStub = false;
+    tW.setFetch(async (url) => url.includes('/api/markets')
+      ? { ok: true, json: async () => ({ stubbed: wStub, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [coinS('wone', 'WatchOne', 'w1', wPrice, 0, [90, 110]), coinS('wtwo', 'WatchTwo', 'w2', 50, 0, [45, 55])] }) }
+      : { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) });
+    await tick();
+    await runW('loadMarkets()');
+    check('watchlist: rows render a star button per token',
+      gW('screener-body').innerHTML.includes('data-watch="wone"') && gW('screener-body').innerHTML.includes('☆'));
+    runW("toggleWatch('wone')");
+    check('watchlist: starring stores the coin id and the row shows the filled star',
+      JSON.stringify(runW('state.watchlist')) === '["wone"]' && gW('screener-body').innerHTML.includes('★'));
+    gW('watch-toggle').checked = true;
+    runW('renderScreener()');
+    check('watchlist: the Watching-only view leaves just the starred rows',
+      gW('screener-body').innerHTML.includes('WatchOne') && !gW('screener-body').innerHTML.includes('WatchTwo') &&
+      gW('search-count').textContent.includes('1 of 2'));
+    runW("toggleWatch('wone')");
+    check('watchlist: unstarring empties the view with the honest empty line',
+      gW('screener-body').innerHTML.includes('not watching any tokens yet'));
+    gW('watch-toggle').checked = false;
+    runW('renderScreener()');
+
+    // Alerts: set above the price, cross it, spent. Then below.
+    runW("setPriceAlert(markets.find((c) => c.id === 'wone'), 120)");
+    check('alerts: an alert above the current price is stored as an above alert',
+      runW('state.priceAlerts.length') === 1 && runW('state.priceAlerts[0].dir') === 'above' && runW('state.priceAlerts[0].target') === 120);
+    wPrice = 119; await runW('loadMarkets()');
+    check('alerts: no fire before the level', runW('state.priceAlerts.length') === 1 && gW('alert-banner').classList.contains('hidden'));
+    wPrice = 121; await runW('loadMarkets()');
+    check('alerts: crossing the level fires once, posts the notice, and spends the alert',
+      runW('state.priceAlerts.length') === 0 && !gW('alert-banner').classList.contains('hidden') &&
+      gW('alert-banner').innerHTML.includes('WatchOne crossed above'));
+    runW("setPriceAlert(markets.find((c) => c.id === 'wone'), 90)");
+    check('alerts: an alert below the current price is stored as a below alert',
+      runW('state.priceAlerts[0].dir') === 'below');
+    runW("removePriceAlert(state.priceAlerts[0].id)");
+    check('alerts: removal works', runW('state.priceAlerts.length') === 0);
+    runW("setPriceAlert(markets.find((c) => c.id === 'wone'), 90)");
+    wStub = true; // the feed degrades to placeholder rows
+    wPrice = 80; await runW('loadMarkets()');
+    check('alerts: placeholder prices never fire an alert',
+      runW('state.priceAlerts.length') === 1);
+  }
+
   // ---- market mood meter: the unavailable state is shown, never faked ----
   {
     const tM = buildContext();
