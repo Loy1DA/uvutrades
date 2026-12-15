@@ -2946,6 +2946,65 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       hasPlanCredit() === false);
   }
   {
+    // Final check F4: any stop in the plan defeated the gate
+    // above — re-judged without the trail, a loss inside the stop
+    // still reads "on plan", so a desk exit BY a sub-1% trail
+    // collected "Followed the plan" anyway, plus "Cut it clean"
+    // for a loss the stop never touched. Grok's fact pattern:
+    // stop 10% + trail 0.5%, the trail exits at −0.5% → neither
+    // credit. A ≥1% trail and a target-earned credit stand.
+    const t4 = buildContext();
+    const run4 = t4.run;
+    await tick();
+    const closeWith = (over) => JSON.stringify({
+      ts: Date.now() - 60000, type: 'close', coinId: 'f4', symbol: 'F4', name: 'GateFour',
+      sizeUsd: 995, price: 99.5, reason: '', exitPlan: '', exitTarget: null, exitStop: null,
+      exitTrail: null, pnl: -5, holdMs: 60000, flags: [], planVerdict: 'on plan', sellPct: 100, ...over,
+    });
+    const types = () => run4("JSON.stringify(creditsFor(state.log).map((c) => c.type))");
+    run4(`state.log = [${closeWith({ exitStop: -0.10, exitTrail: 0.005, autoPlan: 'trail' })}]`);
+    check('trail gate F4: stop 10% + trail 0.5%, desk-exited by the trail at −0.5% — NO plan credit and NO Cut it clean (final check F4)',
+      types() === '[]');
+    run4(`state.log = [${closeWith({ exitStop: -0.10, exitTrail: 0.0099, autoPlan: 'trail' })}]`);
+    check('trail gate F4: the same bypass at a 0.99% trail is closed too (final check F4)',
+      types() === '[]');
+    run4(`state.log = [${closeWith({ exitTarget: 0.20, exitTrail: 0.0001, autoPlan: 'trail', sizeUsd: 1189, price: 118.9, pnl: 189 })}]`);
+    check('trail gate F4: target 20% + 0.01% trail, the trail fires at +18.9% — no plan credit (final check F4)',
+      types() === '[]');
+    run4(`state.log = [${closeWith({ exitStop: -0.10, exitTrail: 0.05, autoPlan: 'trail', sizeUsd: 950, price: 95, pnl: -50 })}]`);
+    check('trail gate F4: a 5% trail exit inside a 10% stop still earns both credits — the ≥1% boundary stands (final check F4)',
+      types() === '["Followed the plan","Cut it clean"]');
+    run4(`state.log = [${closeWith({ exitTarget: 0.20, exitTrail: 0.0001, autoPlan: 'target', sizeUsd: 1200, price: 120, pnl: 200 })}]`);
+    check('trail gate F4: a credit the TARGET earned stands with a hair trail riding along (final check F4)',
+      types() === '["Followed the plan","Took profit at target"]');
+  }
+  {
+    // Final check F4, driven through the real executor: stop 10%
+    // + trail 0.5% — a 0.6% dip and the TRAIL takes the exit. The
+    // booked close must collect neither credit.
+    const tE = buildContext();
+    const gE = tE.getEl, runE = tE.run;
+    let ePrice = 100;
+    tE.setFetch(async (url) => url.includes('/api/markets')
+      ? { ok: true, json: async () => ({ stubbed: false, source: 'CoinGecko API (test)', fetchedAt: new Date().toISOString(), markets: [coinS('f4x', 'GateX', 'f4x', ePrice, 0, [90, 110])] }) }
+      : { ok: true, json: async () => ({ stubbed: false, quiet: true, source: 'test', fetchedAt: new Date().toISOString(), specials: [] }) });
+    await tick();
+    await runE('loadMarkets()');
+    runE("openTradeModal('f4x')");
+    gE('f-size').value = '1000';
+    gE('f-exit-stop').value = '10';
+    gE('f-exit-trail').value = '0.5';
+    await gE('trade-form')._handlers.submit({ preventDefault() {} });
+    check('trail gate F4 (executor): the stop+trail position opens (final check F4)',
+      runE('state.positions.length') === 1);
+    ePrice = 99.4; await runE('loadMarkets()');
+    check('trail gate F4 (executor): the 0.5% trail takes the exit, not the 10% stop (final check F4)',
+      runE('state.positions.length') === 0 && runE("state.log[state.log.length - 1].autoPlan") === 'trail' &&
+      runE("state.log[state.log.length - 1].planVerdict") === 'on plan');
+    check('trail gate F4 (executor): the executed hair-trail exit earns NEITHER plan credit NOR Cut it clean (final check F4)',
+      runE("creditsFor(state.log).some((c) => c.type === 'Followed the plan' || c.type === 'Cut it clean')") === false);
+  }
+  {
     // Audit50 re-check catch: the fix handoff said the text report
     // prints a plan execution as "Plan: …" — reportToText never
     // did. Now it does, from the close's planNote.
@@ -3065,6 +3124,39 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
     const fill82 = gS('f-size').value;
     check('size chips: float edges fill the true cent — 0.29, 1.15 and 8.2 keep their cent (re-check N-S6)',
       fill29 === '0.29' && fill115 === '1.15' && fill82 === '8.2');
+    // Final check F1: the N-S6 epsilon itself over-filled residue
+    // balances — cash a hair UNDER a cent (…109999999999, what a
+    // buy leaves behind) whose floored fill named the cent above
+    // it, and the confirm refused the trade. The fill now steps
+    // down a whole cent whenever the floored cent sits above the
+    // amount it was computed from.
+    runS('state.cash = 8353.109999999999');
+    runS('setSizeUsd(state.cash)');
+    check('size chips F1: a residue balance fills at or under the cash — 8353.109999999999 fills 8353.1 (final check F1)',
+      gS('f-size').value === '8353.1' && Number(gS('f-size').value) <= 8353.109999999999);
+    runS('setSizeUsd(2629.5699999999997)');
+    check('size chips F1: the residue class whose ×100 rounds UP over the cent integer steps down too — …6999999999997 fills 2629.56 (final check F1)',
+      gS('f-size').value === '2629.56' && Number(gS('f-size').value) <= 2629.5699999999997);
+    check('size chips F1: a 2,000-balance residue sweep never over-fills and never loses more than a cent (final check F1)',
+      runS(`(() => { let seed = 424242; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+        for (let i = 0; i < 2000; i++) { const cash = 10000 - Math.floor(rnd() * 900000) / 100; setSizeUsd(cash);
+          const v = Number(document.getElementById('f-size').value); if (!(v <= cash) || v < cash - 0.010000001) return false; } return true; })()`) === true);
+    // End to end (Grok's flow: one buy, then All cash — 7 of 200
+    // were refused before the fix): the confirm must ACCEPT. The
+    // block already holds an s1 position, so acceptance shows as
+    // the booked open in the log and the cash actually leaving —
+    // a refusal would leave both untouched.
+    runS('state.cash = 8353.109999999999');
+    runS("openTradeModal('s1')");
+    const logBeforeF1 = runS('state.log.length');
+    runS('setSizeUsd(state.cash * 100 / 100)');
+    gS('f-reason').value = 'Residue all-in.';
+    await gS('trade-form')._handlers.submit({ preventDefault() {} });
+    check('size chips F1: an All-cash buy on a residue balance is accepted end to end (final check F1)',
+      runS('state.log.length') === logBeforeF1 + 1 &&
+      runS('state.log[state.log.length - 1].type') === 'open' &&
+      runS('state.log[state.log.length - 1].sizeUsd') === 8353.1 &&
+      Math.abs(runS('state.cash')) < 0.01);
   }
 
   // ---- launch board (gap audit Tier 0, block 6) ----
@@ -3728,6 +3820,20 @@ const coinS = (id, name, symbol, price, chg, spark) => ({
       gV('token-diligence').innerHTML.includes('2,131,289 holders') && gV('token-diligence').innerHTML.includes('top 10 hold 40.3%'));
     check('token view: the insider wording never says "bundlers"',
       !gV('token-diligence').innerHTML.toLowerCase().includes('bundler'));
+    // Final check N-F3: a real sub-1% LP lock (RENDER's 0.097%)
+    // printed as "0%" under Math.round — a nonzero figure reading
+    // as zero. The display now says "<1%"; the stored value and
+    // the null/unmeasured behaviour are untouched.
+    runV("riskById['solana'].lpLockedPct = 0.097");
+    runV('renderTokenDiligence(__solRow)');
+    check('token view N-F3: a sub-1% LP lock renders as <1%, never 0% (final check N-F3)',
+      gV('token-diligence').innerHTML.includes('Liquidity locked: <strong><1%</strong>') &&
+      !gV('token-diligence').innerHTML.includes('<strong>0%</strong>'));
+    check('token view N-F3: the helper and the badge tooltip carry the same sub-1% form (final check N-F3)',
+      runV("lpLockPctText(0.097)") === '<1' && runV("lpLockPctText(62)") === '62' &&
+      runV("riskBadge(__solRow).includes('LP &lt;1% locked')") === true);
+    runV("riskById['solana'].lpLockedPct = 62");
+    runV('renderTokenDiligence(__solRow)');
     check('token view: without the chart library the panel says so and still stands (the live page ships it)',
       gV('token-chart-note').textContent.includes('chart library did not load'));
     // Audit50 re-check S-N1: in the sample, the alert box itself

@@ -840,6 +840,15 @@ async function loadRisk() {
   finally { riskLoading = false; }
 }
 
+// Display form for the LP-lock percentage: a real sub-1% lock
+// (RENDER's 0.097%) must not round down to a printed "0%" — a
+// nonzero figure reading as zero is a false fact (final check
+// N-F3). Display only: the stored value and the null/unmeasured
+// behaviour are untouched.
+function lpLockPctText(pct) {
+  return pct > 0 && pct < 1 ? '<1' : String(Math.round(pct));
+}
+
 function riskBadge(c) {
   const r = riskById[c.id];
   if (!r || !r.band) return '';
@@ -848,7 +857,7 @@ function riskBadge(c) {
     // The LP-lock percentage is in every risk answer already (audit
     // §2 #1: parsed on every call, rendered nowhere). It rides the
     // badge tooltip here and the token view's diligence panel.
-    + (r.lpLockedPct != null ? ` · LP ${Math.round(r.lpLockedPct)}% locked` : '')
+    + (r.lpLockedPct != null ? ` · LP ${lpLockPctText(r.lpLockedPct)}% locked` : '')
     + (r.insiders && r.insiders.badgeSuffix ? ` · ${r.insiders.badgeSuffix}` : '');
   return `<span class="risk-badge ${cls}" title="${esc(title)}">${r.band}</span>`;
 }
@@ -1113,7 +1122,7 @@ function renderTokenDiligence(coin) {
   }
   const lines = [];
   if (r.band) lines.push(`<p><strong>RugCheck: ${esc(r.band)}</strong>${r.scoreNormalised != null ? ` · risk score ${r.scoreNormalised}/100 (higher = riskier)` : ''}</p>`);
-  if (r.lpLockedPct != null) lines.push(`<p>Liquidity locked: <strong>${Math.round(r.lpLockedPct)}%</strong> of the pool (RugCheck).</p>`);
+  if (r.lpLockedPct != null) lines.push(`<p>Liquidity locked: <strong>${lpLockPctText(r.lpLockedPct)}%</strong> of the pool (RugCheck).</p>`);
   if (r.mintAuthority != null) lines.push(r.mintAuthority
     ? '<p>⚠ The creator can still mint new supply — your share can be diluted at any time.</p>'
     : '<p>Mint authority renounced — the creator cannot print more supply.</p>');
@@ -2211,6 +2220,14 @@ const PLAN_CREDIT_MIN_TRAIL = 0.01;
 function planCreditEarned(e, frac) {
   const trail = e.exitTrail != null && Number.isFinite(e.exitTrail) ? e.exitTrail : null;
   if (trail == null || trail >= PLAN_CREDIT_MIN_TRAIL) return true;
+  // Final check F4: a desk exit BY a sub-1% trail earns no plan
+  // credit, whatever else the plan carried. Re-judging without the
+  // trail let any stop in the plan defeat the gate — a loss inside
+  // the stop still reads "on plan" with the trail struck — so the
+  // hair-trail farm Eric ruled against walked back in through the
+  // stop. Only the desk's own trail execution is barred here; a
+  // manual close keeps the re-judged reading below.
+  if (e.autoPlan === 'trail') return false;
   if (frac == null) {
     // No cost basis to re-judge against: the credit rests on the
     // trail when the trail is the plan's only number, or the desk
@@ -2256,7 +2273,11 @@ function creditsFor(entries) {
       }
       // A loss the plan budgeted for: out at or inside the stop,
       // never through it (the verdict's half-percent slack included).
-      if (e.pnl < 0 && e.exitStop != null && frac != null && frac >= e.exitStop - PLAN_TOL) {
+      // But not when the desk's sub-1% trail took the exit (final
+      // check F4): the stop never touched that loss, so it earns
+      // the stop's credit no more than it earns the plan credit.
+      if (e.pnl < 0 && e.exitStop != null && frac != null && frac >= e.exitStop - PLAN_TOL
+        && !(e.autoPlan === 'trail' && e.exitTrail != null && e.exitTrail < PLAN_CREDIT_MIN_TRAIL)) {
         out.push({ type: 'Cut it clean', ts: e.ts, entry: e,
           evidence: `${e.symbol.toUpperCase()} loss held to ${pct1(frac)} against a ${pct1(e.exitStop)} stop (${fmtUsd(e.pnl)}) — it hurt, it didn't wreck`,
           data: planData });
@@ -3366,8 +3387,17 @@ function setSizeUsd(usd) {
   // not have, refused at confirm. A chip fill never exceeds the
   // amount it was computed from. The epsilon keeps float edges
   // honest (re-check N-S6): 0.29 stored as 28.999… cents used to
-  // floor to $0.28 — a cent UNDER, safe but wrong.
-  el.value = String(Math.floor(usd * 100 + 1e-9) / 100);
+  // floor to $0.28 — a cent UNDER, safe but wrong. The step-down
+  // under it is load-bearing, not decorative (final check F1): a
+  // post-trade balance can sit a hair UNDER a cent (…109999999999)
+  // while its ×100 lands a hair OVER the cent integer, so the
+  // floored fill names a cent the account does not have and the
+  // confirm refuses it. Drop one whole cent, in integer cents so
+  // the fill string stays clean — never a fraction of a cent over.
+  const cents = Math.floor(usd * 100 + 1e-9);
+  let v = cents / 100;
+  if (v > usd) v = (cents - 1) / 100;
+  el.value = String(v);
   updateSizeHint();
 }
 form.querySelectorAll('.size-chip').forEach((b) =>
